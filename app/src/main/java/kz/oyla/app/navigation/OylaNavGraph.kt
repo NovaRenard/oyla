@@ -297,8 +297,12 @@ fun OylaNavGraph(
                 )
             }
             composable(OylaDestination.SPECIALIST_EXERCISE.route) {
+                val launchState by lessonLaunchViewModel.uiState.collectAsState()
+                // After an app restart the pult opens straight away; the library still has to load for «Вставить игру».
+                LaunchedEffect(Unit) { lessonLaunchViewModel.loadCatalog() }
                 SpecialistExerciseScreen(
                     viewModel = specialistViewModel,
+                    games = launchState.games,
                     onCompleted = {
                         navController.navigate(OylaDestination.SPECIALIST_HOME.route) {
                             popUpTo(OylaDestination.SPECIALIST_HOME.route) { inclusive = false }

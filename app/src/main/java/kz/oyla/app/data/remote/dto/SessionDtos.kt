@@ -180,6 +180,31 @@ data class AnswerExerciseResponse(
 data class NextExerciseRequest(val currentSessionExerciseId: String)
 
 @Serializable
+data class InsertPlanItemsRequest(val items: List<kz.oyla.app.data.remote.dto.LessonPlanItemInput>, val jump: Boolean = false)
+
+@Serializable
+data class RepeatExerciseRequest(val currentSessionExerciseId: String, val level: Int? = null)
+
+@Serializable
+data class GotoExerciseRequest(val sessionExerciseId: String)
+
+/** One step of the running lesson as the specialist panel shows it. */
+@Serializable
+data class PlanItemDto(
+    val sessionExerciseId: String,
+    val position: Int,
+    val activityType: String,
+    val title: String,
+    val status: String,
+    val isCurrent: Boolean,
+    val attemptCount: Int = 0,
+    val incorrectAttempts: Int = 0,
+    val skipped: Boolean = false,
+    val level: Int? = null,
+    val sourceExerciseId: String
+)
+
+@Serializable
 data class ExerciseStateResponse(
     val sessionExerciseId: String? = null,
     val exerciseStatus: String = "PENDING",

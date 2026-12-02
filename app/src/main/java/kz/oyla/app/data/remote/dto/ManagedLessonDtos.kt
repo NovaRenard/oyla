@@ -35,13 +35,41 @@ import kz.oyla.app.domain.model.DeviceRole
     val exerciseCount: Int,
     val exercises: List<DeviceTemplateExercise> = emptyList()
 )
-@Serializable data class DeviceTemplateExercise(val title: String, val activityType: String)
+@Serializable data class DeviceTemplateExercise(val title: String, val activityType: String, val exerciseId: String? = null, val level: Int? = null)
+
+/** One line of a lesson built on the tablet: an exercise repeated [count] times, generated games at [level]. */
+@Serializable data class LessonPlanItemInput(val exerciseId: String, val count: Int = 1, val level: Int? = null)
+
+/** An exercise from the centre library that the specialist may put into a lesson. */
+@Serializable data class DeviceGame(
+    val id: String,
+    val title: String,
+    val activityType: String,
+    val ownership: String,
+    val generated: Boolean = false,
+    val level: Int? = null
+)
+
+@Serializable data class SaveDeviceTemplateRequest(val name: String, val items: List<LessonPlanItemInput>)
+
+@Serializable data class ChildLastLesson(
+    val childId: String,
+    val lessonName: String? = null,
+    val lessonTemplateId: String? = null,
+    val startedAt: String,
+    val exerciseCount: Int,
+    val completedCount: Int = 0,
+    val status: String
+)
 
 @Serializable data class CreateDeviceLessonRequest(
     val specialistId: String,
     val childId: String,
     val childDeviceId: String,
-    val lessonTemplateId: String = "00000000-0000-0000-0000-000000000201"
+    val lessonTemplateId: String = "00000000-0000-0000-0000-000000000201",
+    /** Non-empty for a lesson built on the tablet; the server then ignores [lessonTemplateId]. */
+    val items: List<LessonPlanItemInput> = emptyList(),
+    val name: String? = null
 )
 
 @Serializable data class DeviceLessonResponse(

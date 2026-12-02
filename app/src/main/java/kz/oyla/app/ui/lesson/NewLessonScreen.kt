@@ -61,6 +61,19 @@ import androidx.compose.ui.unit.sp
 import kz.oyla.app.data.remote.dto.DeviceCatalogChild
 import kz.oyla.app.data.remote.dto.DeviceLessonResponse
 import kz.oyla.app.data.remote.dto.DeviceLessonTemplate
+import kz.oyla.app.data.remote.dto.DeviceGame
+import kz.oyla.app.data.remote.dto.ChildLastLesson
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import kz.oyla.app.ui.components.OylaLogo
 import kz.oyla.app.ui.theme.OylaBlue
 import kz.oyla.app.ui.theme.OylaNavy
@@ -75,49 +88,6 @@ private val Palette = listOf(
 )
 
 private fun colorFor(key: String) = Palette[(key.hashCode() and 0x7fffffff) % Palette.size]
-
-/** Short, child-friendly name of each game type, shown inside lesson cards. */
-private fun gameLabel(type: String) = when (type) {
-    "SINGLE_CHOICE" -> "Выбор"
-    "ODD_ONE" -> "Лишнее"
-    "REMEMBER" -> "Запомни"
-    "MEMORY" -> "Пары"
-    "SORT" -> "Разложи"
-    "WORD_BUILD" -> "Слово"
-    "MAZE" -> "Лабиринт"
-    "WHITEBOARD" -> "Рисуем"
-    "POP" -> "Шарики"
-    "SYLLABLES" -> "Барабан"
-    "SHADOW" -> "Тени"
-    "COUNT" -> "Счёт"
-    "MATH" -> "Примеры"
-    "PAIRS" -> "Пары-счёт"
-    "PARTS" -> "По частям"
-    "TYPE_WORD" -> "Напечатай"
-    "PHONETICS" -> "Звуки"
-    "LABEL_SCENE" -> "Подпиши"
-    "BASKET" -> "Корзинка"
-    "CATEGORY_HOUSE" -> "Домик"
-    "MISSING" -> "Что пропало"
-    "PARKING" -> "Парковка"
-    "ARROWS" -> "Стрелки"
-    else -> "Игра"
-}
-
-private fun gameColor(type: String) = when (type) {
-    "SINGLE_CHOICE", "ODD_ONE" -> Color(0xFF4C9BFF)
-    "REMEMBER", "MEMORY" -> Color(0xFF9B6BFF)
-    "SORT", "SHADOW" -> Color(0xFF2EBD8C)
-    "WORD_BUILD", "SYLLABLES" -> Color(0xFFFF8A5B)
-    "MAZE", "WHITEBOARD" -> Color(0xFFFF6B9A)
-    "POP", "COUNT" -> Color(0xFFFFA726)
-    "MATH", "PAIRS" -> Color(0xFFFFA726)
-    "TYPE_WORD", "PHONETICS", "LABEL_SCENE" -> Color(0xFFFF8A5B)
-    "PARTS", "MISSING" -> Color(0xFF9B6BFF)
-    "BASKET", "CATEGORY_HOUSE", "PARKING" -> Color(0xFF2EBD8C)
-    "ARROWS" -> Color(0xFFFF6B9A)
-    else -> Color(0xFF7A8CFF)
-}
 
 /**
  * One screen to start a lesson: pick the child on the left, the lesson on the right, press
@@ -172,72 +142,321 @@ fun NewLessonScreen(
             ) { Icon(Icons.Outlined.Settings, "Настройки", tint = OylaNavy) }
         }
 
-        Row(Modifier.weight(1f).fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            // Children.
-            Column(Modifier.width(280.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            // Children; hidden while building, the chosen child stays in the bottom bar.
+            if (state.tab == LessonTab.READY) Column(Modifier.width(290.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionTitle("С кем занимаемся")
+                if (state.children.size > 4) SearchField(state.childQuery, viewModel::setChildQuery)
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-                    items(state.children, key = { it.id }) { child -> ChildRow(child, child.id == state.childId) { viewModel.selectChild(child.id) } }
+                    items(state.visibleChildren, key = { it.id }) { child ->
+                        ChildRow(child, child.id == state.childId, state.lastLessons[child.id]) { viewModel.selectChild(child.id) }
+                    }
                 }
             }
-            // Lessons.
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SectionTitle("Что делаем · ${state.templates.size} занятий")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (state.builderAvailable) {
+                        Segmented(
+                            options = listOf("Готовые · ${state.templates.size}" to LessonTab.READY, "+  Собрать своё" to LessonTab.BUILD),
+                            selected = state.tab, onSelect = viewModel::setTab
+                        )
+                    } else SectionTitle("Что делаем · ${state.templates.size} занятий")
+                    Spacer(Modifier.weight(1f))
+                    if (state.tab == LessonTab.READY) Text("Сначала занятия вашего центра", color = OylaTextMuted, fontSize = 13.sp)
+                }
                 if (state.catalogLoading && state.templates.isEmpty()) CircularProgressIndicator(color = OylaBlue)
                 state.errorMessage?.let { message ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(message, color = Color(0xFFC62828), modifier = Modifier.weight(1f))
-                        Button(onClick = viewModel::retryCatalog) { Text("Повторить") }
+                        if (state.templates.isEmpty()) Button(onClick = viewModel::retryCatalog) { Text("Повторить") }
                     }
                 }
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 250.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    items(sortedTemplates(state.templates), key = { it.id }) { template ->
-                        LessonCard(template, template.id == state.lessonTemplateId) { viewModel.selectTemplate(template.id) }
+                if (state.tab == LessonTab.BUILD) {
+                    BuilderPane(state, viewModel, Modifier.weight(1f))
+                } else {
+                    val last = state.childId?.let(state.lastLessons::get)
+                    if (last != null) LastLessonBanner(state.child?.firstName.orEmpty(), last,
+                        canRepeat = last.lessonTemplateId != null && state.templates.any { it.id == last.lessonTemplateId },
+                        onRepeat = viewModel::repeatLastLesson)
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 240.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        items(sortedTemplates(state.templates), key = { it.id }) { template ->
+                            LessonCard(template, template.id == state.lessonTemplateId) { viewModel.selectTemplate(template.id) }
+                        }
                     }
                 }
             }
         }
 
         // Start bar.
+        var saveDialog by remember { mutableStateOf(false) }
         Row(
             Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 24.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            val building = state.tab == LessonTab.BUILD
             val missing = when {
                 state.specialistId == null -> "Выберите, кто ведёт занятие"
                 state.childId == null -> "Выберите ребёнка"
-                state.lessonTemplateId == null -> "Выберите занятие"
+                building && state.queue.isEmpty() -> "Тапните игры слева — они встанут в очередь"
+                !building && state.lessonTemplateId == null -> "Выберите занятие"
                 state.childDeviceId == null -> "Включите детский планшет — он появится сам"
                 else -> null
             }
+            val lessonName = if (building) state.queueBase?.let { "$it — изменённое" } ?: "Своё занятие" else state.template?.name
             Column(Modifier.weight(1f)) {
                 Text(
-                    listOfNotNull(state.child?.firstName?.let { "${it} ${state.child?.lastName.orEmpty()}".trim() }, state.template?.name).joinToString(" · ").ifBlank { "Занятие ещё не выбрано" },
+                    listOfNotNull(state.child?.let { "${it.firstName} ${it.lastName.orEmpty()}".trim() }, lessonName).joinToString(" · ").ifBlank { "Занятие ещё не выбрано" },
                     color = OylaNavy, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
-                Text(missing ?: "Всё готово — планшет ребёнка откроет занятие сам", color = if (missing == null) Green else OylaTextMuted, fontSize = 15.sp)
+                Text(
+                    state.savedMessage ?: missing ?: if (building) "${state.queueTotal} ${tasksWord(state.queueTotal)} · каждый повтор — новый вариант" else
+                        state.template?.let { t -> "${t.exerciseCount} ${tasksWord(t.exerciseCount)}: " + t.exercises.map { gameLabel(it.activityType) }.foldRepeats() } ?: "",
+                    color = if (missing == null || state.savedMessage != null) Green else OylaTextMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (building && state.queue.isNotEmpty()) {
+                OutlinedAction("Сохранить для центра", enabled = !state.isLoading) { saveDialog = true }
+            }
+            if (!building && state.canEditTemplate) {
+                OutlinedAction("Изменить состав", enabled = true, onClick = viewModel::editSelectedTemplate)
             }
             Button(
                 onClick = viewModel::createLesson,
                 enabled = missing == null && !state.isLoading,
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = OylaBlue),
-                modifier = Modifier.heightIn(min = 64.dp).widthIn(min = 280.dp)
+                modifier = Modifier.heightIn(min = 60.dp).widthIn(min = 260.dp)
             ) {
                 if (state.isLoading && state.templates.isNotEmpty()) CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
                 else {
                     Icon(Icons.Outlined.PlayArrow, null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Начать занятие", fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text(if (building) "Начать · ${state.queueTotal}" else "Начать занятие", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
+        if (saveDialog) SaveTemplateDialog(
+            suggested = state.queueBase?.let { "$it — вариант" } ?: state.child?.let { "Занятие для ${it.firstName}" } ?: "Своё занятие",
+            onDismiss = { saveDialog = false },
+            onSave = { name -> saveDialog = false; viewModel.saveQueueAsTemplate(name) }
+        )
+    }
+}
+
+/** «Корзинка ×2, Домик, Парковка ×2». */
+private fun List<String>.foldRepeats(): String {
+    val parts = mutableListOf<Pair<String, Int>>()
+    forEach { label -> if (parts.lastOrNull()?.first == label) parts[parts.lastIndex] = label to parts.last().second + 1 else parts += label to 1 }
+    return parts.joinToString(", ") { (label, n) -> if (n > 1) "$label ×$n" else label }
+}
+
+@Composable
+private fun SearchField(value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value, onValueChange = onChange, singleLine = true,
+        placeholder = { Text("Найти ребёнка") },
+        leadingIcon = { Icon(Icons.Outlined.Search, null) },
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+private fun <T> Segmented(options: List<Pair<String, T>>, selected: T, onSelect: (T) -> Unit) {
+    Row(Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xFFE6EAF2)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        options.forEach { (label, value) ->
+            val active = value == selected
+            Box(
+                Modifier.clip(RoundedCornerShape(11.dp)).background(if (active) Color.White else Color.Transparent)
+                    .clickable { onSelect(value) }.padding(horizontal = 18.dp, vertical = 10.dp)
+            ) { Text(label, color = if (active) OylaNavy else Color(0xFF3A4660), fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+@Composable
+private fun LastLessonBanner(childName: String, last: ChildLastLesson, canRepeat: Boolean, onRepeat: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFFEAF4FF)).border(1.dp, Color(0xFFCFE0FF), RoundedCornerShape(18.dp))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Icon(Icons.Outlined.History, null, tint = OylaBlue)
+        Column(Modifier.weight(1f)) {
+            Text("Прошлое занятие${childName.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()}: «${last.lessonName ?: "занятие"}»", color = OylaNavy, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${shortDate(last.startedAt)} · ${last.completedCount} из ${last.exerciseCount} ${tasksWord(last.exerciseCount)}", color = Color(0xFF3A4660), fontSize = 13.sp)
+        }
+        if (canRepeat) Text(
+            "Повторить с новыми вариантами", color = OylaBlue, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color.White).clickable(onClick = onRepeat).padding(horizontal = 14.dp, vertical = 10.dp)
+        )
+    }
+}
+
+private val Months = listOf("янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек")
+private fun shortDate(iso: String): String = runCatching {
+    val date = java.time.Instant.parse(iso).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    "${date.dayOfMonth} ${Months[date.monthValue - 1]}"
+}.getOrDefault("")
+
+@Composable
+private fun OutlinedAction(text: String, enabled: Boolean, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(18.dp),
+        border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFCFE0FF)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = OylaBlue),
+        modifier = Modifier.heightIn(min = 60.dp)
+    ) { Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+}
+
+@Composable
+private fun SaveTemplateDialog(suggested: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var name by remember { mutableStateOf(suggested) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Сохранить для центра") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Занятие появится среди готовых на всех планшетах центра.", color = OylaTextMuted)
+                OutlinedTextField(value = name, onValueChange = { name = it.take(160) }, singleLine = true, label = { Text("Название") })
+            }
+        },
+        confirmButton = { Button(onClick = { onSave(name) }, enabled = name.isNotBlank()) { Text("Сохранить") } },
+        dismissButton = { OutlinedButton(onClick = onDismiss) { Text("Отмена") } }
+    )
+}
+
+/** «Собрать своё»: game palette on the left, the lesson queue on the right. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BuilderPane(state: ManagedLessonLaunchState, viewModel: ManagedLessonLaunchViewModel, modifier: Modifier) {
+    val counts = state.queue.groupBy { it.game.id }.mapValues { (_, items) -> items.sumOf { it.count } }
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            GameGroups.forEach { (title, types) ->
+                val tiles = tilesFor(state.games, types)
+                if (tiles.isEmpty()) return@forEach
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(title.uppercase(), color = OylaTextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        tiles.forEach { (game, label) -> GameTile(game, label, counts[game.id] ?: 0) { viewModel.addGame(game) } }
+                    }
+                }
+            }
+            val handMade = GameGroups.flatMap { (_, types) -> tilesFor(state.games, types, generated = false) }
+            if (handMade.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text("ГОТОВЫЕ УПРАЖНЕНИЯ БИБЛИОТЕКИ", color = OylaTextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    handMade.forEach { (game, label) -> ExerciseChip(game, label, counts[game.id] ?: 0) { viewModel.addGame(game) } }
+                }
+            }
+        }
+        Column(
+            Modifier.width(410.dp).fillMaxHeight().clip(RoundedCornerShape(22.dp)).background(Color.White).border(1.dp, Line, RoundedCornerShape(22.dp)).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Занятие · ${state.queueTotal} ${tasksWord(state.queueTotal)}", color = OylaNavy, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (state.queue.isNotEmpty()) Text("Очистить", color = OylaTextMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = viewModel::clearQueue).padding(6.dp))
+            }
+            state.queueBase?.let { Text("на основе «$it»", color = OylaTextMuted, fontSize = 12.sp) }
+            if (state.queue.isEmpty()) {
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Text("Тапните игру слева — она встанет сюда.\nПовторы задаются счётчиком ×.", color = OylaTextMuted, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            } else {
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    itemsIndexed(state.queue) { index, item -> QueueRow(index, item, state.queue.size, viewModel) }
+                }
+            }
+            Text("Уровень 1–3 меняет сложность сгенерированных игр.", color = OylaTextMuted, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun GameTile(game: DeviceGame, label: String, inQueue: Int, onAdd: () -> Unit) {
+    Box {
+        Row(
+            Modifier.width(150.dp).height(62.dp).clip(RoundedCornerShape(14.dp)).background(Color.White).border(1.dp, Line, RoundedCornerShape(14.dp))
+                .clickable(onClick = onAdd).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            GameBadge(game.activityType)
+            Text(label, color = OylaNavy, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
+        }
+        if (inQueue > 0) Box(
+            Modifier.align(Alignment.TopEnd).padding(top = 0.dp).size(24.dp).clip(CircleShape).background(OylaBlue).border(2.dp, Page, CircleShape),
+            contentAlignment = Alignment.Center
+        ) { Text("$inQueue", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+    }
+}
+
+/** A hand-made library exercise: a small chip, so the generated games stay in front. */
+@Composable
+internal fun ExerciseChip(game: DeviceGame, label: String, inQueue: Int, onAdd: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(12.dp)).background(if (inQueue > 0) Color(0xFFE7F0FF) else Color.White)
+            .border(1.dp, if (inQueue > 0) OylaBlue else Line, RoundedCornerShape(12.dp)).clickable(onClick = onAdd)
+            .padding(start = 6.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        GameBadge(game.activityType, size = 24.dp, iconSize = 14.dp)
+        Text(if (inQueue > 0) "$label · $inQueue" else label, color = OylaNavy, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun QueueRow(index: Int, item: BuiltItem, size: Int, viewModel: ManagedLessonLaunchViewModel) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF8F9FC)).border(1.dp, Color(0xFFEDF0F6), RoundedCornerShape(14.dp)).padding(6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column {
+            SmallIcon(Icons.Outlined.KeyboardArrowUp, "Выше", enabled = index > 0) { viewModel.moveItem(index, -1) }
+            SmallIcon(Icons.Outlined.KeyboardArrowDown, "Ниже", enabled = index < size - 1) { viewModel.moveItem(index, 1) }
+        }
+        GameBadge(item.game.activityType, size = 34.dp, iconSize = 18.dp)
+        Column(Modifier.weight(1f)) {
+            Text(item.game.title, color = OylaNavy, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (item.game.generated) Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(top = 3.dp)) {
+                (1..3).forEach { level ->
+                    val active = (item.level ?: 1) == level
+                    Box(
+                        Modifier.size(width = 28.dp, height = 24.dp).clip(RoundedCornerShape(6.dp)).background(if (active) OylaBlue else Color(0xFFE6EAF2))
+                            .clickable { viewModel.setLevel(index, level) },
+                        contentAlignment = Alignment.Center
+                    ) { Text("$level", color = if (active) Color.White else OylaTextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                }
+            } else Text(gameLabel(item.game.activityType), color = OylaTextMuted, fontSize = 12.sp)
+        }
+        Row(Modifier.clip(RoundedCornerShape(12.dp)).background(Page).padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
+            StepButton("−") { viewModel.changeCount(index, -1) }
+            Text("×${item.count}", color = OylaNavy, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.widthIn(min = 34.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            StepButton("+") { viewModel.changeCount(index, 1) }
+        }
+        SmallIcon(Icons.Outlined.Close, "Убрать", enabled = true) { viewModel.removeItem(index) }
+    }
+}
+
+@Composable
+private fun StepButton(text: String, onClick: () -> Unit) {
+    Box(Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)).background(Color.White).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Text(text, color = OylaNavy, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun SmallIcon(icon: ImageVector, description: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, description, tint = if (enabled) Color(0xFF8A93A8) else Color(0xFFD5DBE8), modifier = Modifier.size(20.dp))
     }
 }
 
@@ -282,22 +501,25 @@ private fun Picker(
 }
 
 @Composable
-private fun ChildRow(child: DeviceCatalogChild, selected: Boolean, onClick: () -> Unit) {
+private fun ChildRow(child: DeviceCatalogChild, selected: Boolean, last: ChildLastLesson?, onClick: () -> Unit) {
     val name = "${child.firstName} ${child.lastName.orEmpty()}".trim()
     val bg by animateColorAsState(if (selected) Color(0xFFE7F0FF) else Color.White, label = "child")
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(bg)
-            .border(2.dp, if (selected) OylaBlue else Line, RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick).padding(12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(bg)
+            .border(if (selected) 2.dp else 1.dp, if (selected) OylaBlue else Line, RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(Modifier.size(52.dp).clip(CircleShape).background(colorFor(name)), contentAlignment = Alignment.Center) {
-            Text(child.firstName.take(1), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black)
+        Box(Modifier.size(46.dp).clip(CircleShape).background(colorFor(name)), contentAlignment = Alignment.Center) {
+            Text(child.firstName.take(1), color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Black)
         }
         Column(Modifier.weight(1f)) {
-            Text(name, color = OylaNavy, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            child.birthDate?.let { Text(it, color = OylaTextMuted, fontSize = 13.sp) }
+            Text(name, color = OylaNavy, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                last?.let { "Прошлое: ${it.lessonName ?: "занятие"} · ${shortDate(it.startedAt)}" } ?: child.birthDate ?: "Ещё не занимались",
+                color = OylaTextMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
         }
         if (selected) Icon(Icons.Outlined.CheckCircle, "Выбран", tint = OylaBlue)
     }
@@ -307,29 +529,35 @@ private fun ChildRow(child: DeviceCatalogChild, selected: Boolean, onClick: () -
 @Composable
 private fun LessonCard(template: DeviceLessonTemplate, selected: Boolean, onClick: () -> Unit) {
     val accent = colorFor(template.name)
+    val types = template.exercises.map { it.activityType }.distinct()
     Column(
-        Modifier.fillMaxWidth().height(196.dp).clip(RoundedCornerShape(24.dp)).background(Color.White)
-            .border(if (selected) 3.dp else 1.dp, if (selected) OylaBlue else Line, RoundedCornerShape(24.dp))
-            .clickable(onClick = onClick)
+        Modifier.fillMaxWidth().height(112.dp).clip(RoundedCornerShape(18.dp)).background(Color.White)
+            .border(if (selected) 3.dp else 1.dp, if (selected) OylaBlue else Line, RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Box(Modifier.fillMaxWidth().height(10.dp).background(accent))
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(template.name, color = OylaNavy, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (selected) Icon(Icons.Outlined.CheckCircle, "Выбрано", tint = OylaBlue, modifier = Modifier.size(28.dp))
+        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(width = 6.dp, height = 38.dp).clip(RoundedCornerShape(3.dp)).background(accent))
+            Column(Modifier.weight(1f)) {
+                Text(template.name, color = OylaNavy, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "${template.exerciseCount} ${tasksWord(template.exerciseCount)} · ${if (template.ownership == "SYSTEM") "Oyla" else "Ваш центр"}",
+                    color = OylaTextMuted, fontSize = 12.5.sp
+                )
             }
-            Text(
-                "${template.exerciseCount} ${tasksWord(template.exerciseCount)} · ${if (template.ownership == "SYSTEM") "Oyla" else "Ваш центр"}",
-                color = OylaTextMuted, fontSize = 13.sp
+            if (selected) Icon(Icons.Outlined.CheckCircle, "Выбрано", tint = OylaBlue, modifier = Modifier.size(24.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            types.take(3).forEach { type ->
+                Text(
+                    gameLabel(type), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(gameColor(type)).padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+            if (types.size > 3) Text(
+                "+${types.size - 3}", color = Color(0xFF3A4660), fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(Color(0xFFE6EAF2)).padding(horizontal = 8.dp, vertical = 3.dp)
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), maxLines = 2) {
-                template.exercises.map { it.activityType }.distinct().forEach { type ->
-                    Text(
-                        gameLabel(type), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(gameColor(type)).padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
         }
     }
 }

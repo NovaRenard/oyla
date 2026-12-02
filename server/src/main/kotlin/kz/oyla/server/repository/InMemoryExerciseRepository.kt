@@ -31,6 +31,13 @@ class InMemoryExerciseRepository : ExerciseRepository {
         }
         inserted
     }
+    override suspend fun insertSessionExercisesAfter(sessionId: UUID, afterPosition: Int, records: List<SessionExerciseRecord>) = synchronized(this) {
+        sessionExercises.values.filter { it.sessionId == sessionId && it.position > afterPosition }.forEach { moved ->
+            sessionExercises[moved.id] = moved.copy(position = moved.position + records.size)
+        }
+        records.forEach { sessionExercises[it.id] = it }
+        records.size
+    }
     override suspend fun updateSessionExercise(record: SessionExerciseRecord) = synchronized(this) {
         if (sessionExercises.containsKey(record.id)) { sessionExercises[record.id] = record; true } else false
     }

@@ -126,4 +126,4 @@ import kz.oyla.server.model.WhiteboardColor
     /** Exercises in lesson order, so the tablet can show what is inside the lesson. */
     val exercises: List<DeviceTemplateExerciseDto> = emptyList()
 )
-@Serializable data class DeviceTemplateExerciseDto(val title: String, val activityType: String)
+@Serializable data class DeviceTemplateExerciseDto(val title: String, val activityType: String, val exerciseId: String? = null, val level: Int? = null)

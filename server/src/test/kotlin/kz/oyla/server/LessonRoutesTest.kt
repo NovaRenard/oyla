@@ -143,6 +143,80 @@ class LessonRoutesTest {
         assertEquals(listOf(fish), childState.solvedOptionIds); assertEquals(1, childState.progressDone); assertEquals(4, childState.progressTotal)
     }
 
+    @Test fun `specialist builds a lesson of repeated games and reshapes it while it runs`() = withServer { _, _, _ ->
+        val owner = register("Сборка", "lesson-built@example.com")
+        val child = createChild(owner.accessToken, "Алихан")
+        val specialist = createSpecialist(owner.accessToken, "Анна")
+        val specialistTablet = activate(createCode(owner.accessToken, "Кабинет", DeviceRole.SPECIALIST).activationCode, "built-specialist")
+        val childTablet = activate(createCode(owner.accessToken, "Алихан", DeviceRole.CHILD).activationCode, "built-child")
+
+        val catalog = json.decodeFromString<List<kz.oyla.server.model.dto.DeviceGameDto>>(
+            client.get("/api/v1/device-data/game-catalog") { bearer(specialistTablet.deviceToken) }.bodyAsText())
+        val memory = catalog.first { it.activityType == "MEMORY" && it.generated }
+        val choice = catalog.first { it.activityType == "SINGLE_CHOICE" }
+        assertEquals(HttpStatusCode.Forbidden, client.get("/api/v1/device-data/game-catalog") { bearer(childTablet.deviceToken) }.status)
+
+        val created = client.post("/api/v1/device-lessons") { bearer(specialistTablet.deviceToken)
+            jsonBody("""{"specialistId":"${specialist.id}","childId":"${child.id}","childDeviceId":"${childTablet.deviceId}","name":"Пары и выбор",
+                "items":[{"exerciseId":"${memory.id}","count":3,"level":1},{"exerciseId":"${choice.id}","count":1}]}""") }
+        assertEquals(HttpStatusCode.Created, created.status)
+        val lesson = json.decodeFromString<DeviceLessonResponse>(created.bodyAsText())
+        assertEquals("Пары и выбор", lesson.templateName); assertEquals(4, lesson.exerciseCount)
+
+        val base = "/api/v1/sessions/${lesson.sessionId}/exercise"
+        suspend fun plan() = json.decodeFromString<List<kz.oyla.server.model.dto.PlanItemDto>>(client.get("$base/plan") { bearer(lesson.sessionToken) }.bodyAsText())
+        val first = plan()
+        assertEquals(listOf("MEMORY", "MEMORY", "MEMORY", "SINGLE_CHOICE"), first.map { it.activityType.name })
+        assertTrue(first.take(3).all { it.level == 1 })
+        // Every repeat is its own generated variant.
+        val variants = (0..2).map { position ->
+            client.get("/api/v1/sessions/${lesson.sessionId}/exercise/state") { bearer(lesson.sessionToken) }
+            first[position].sessionExerciseId
+        }
+        assertEquals(3, variants.distinct().size)
+
+        // Insert two «Выбор» after the current exercise without leaving it.
+        val inserted = client.post("$base/insert") { bearer(lesson.sessionToken)
+            jsonBody("""{"items":[{"exerciseId":"${choice.id}","count":2}],"jump":false}""") }
+        assertEquals(HttpStatusCode.OK, inserted.status)
+        val afterInsert = plan()
+        assertEquals(6, afterInsert.size)
+        assertEquals(listOf(1, 2, 3, 4, 5, 6), afterInsert.map { it.position })
+        assertEquals(first[0].sessionExerciseId, afterInsert.single { it.isCurrent }.sessionExerciseId)
+        assertEquals("SINGLE_CHOICE", afterInsert[1].activityType.name)
+
+        // «Ещё раз» on the unfinished current exercise: it is closed as skipped, a fresh MEMORY follows at once.
+        val repeated = json.decodeFromString<ExerciseStateResponse>(client.post("$base/repeat") { bearer(lesson.sessionToken)
+            jsonBody("""{"currentSessionExerciseId":"${first[0].sessionExerciseId}"}""") }.bodyAsText())
+        assertEquals(2, repeated.currentPosition); assertEquals(7, repeated.totalExercises)
+        assertEquals("MEMORY", repeated.exercise?.activityType)
+        val afterRepeat = plan()
+        assertTrue(afterRepeat[0].skipped)
+        assertEquals(1, afterRepeat[1].level)
+
+        // Jump forward to the last exercise; done ones cannot be reopened.
+        val gone = client.post("$base/goto") { bearer(lesson.sessionToken); jsonBody("""{"sessionExerciseId":"${afterRepeat.last().sessionExerciseId}"}""") }
+        assertEquals(HttpStatusCode.OK, gone.status)
+        assertEquals(7, json.decodeFromString<ExerciseStateResponse>(gone.bodyAsText()).currentPosition)
+        assertEquals(HttpStatusCode.Conflict, client.post("$base/goto") { bearer(lesson.sessionToken); jsonBody("""{"sessionExerciseId":"${afterRepeat[0].sessionExerciseId}"}""") }.status)
+
+        // The child may not reshape the lesson.
+        val childToken = json.decodeFromString<ChildLessonAssignmentResponse>(client.get("/api/v1/device-lessons/current-assignment") { bearer(childTablet.deviceToken) }.bodyAsText()).sessionToken
+        assertEquals(HttpStatusCode.Forbidden, client.post("$base/insert") { bearer(childToken); jsonBody("""{"items":[{"exerciseId":"${choice.id}"}]}""") }.status)
+
+        // Save the built lesson for the centre and see it among the templates.
+        val saved = client.post("/api/v1/device-data/lesson-templates") { bearer(specialistTablet.deviceToken)
+            jsonBody("""{"name":"Пары ×3","items":[{"exerciseId":"${memory.id}","count":3}]}""") }
+        assertEquals(HttpStatusCode.Created, saved.status)
+        val templates = client.get("/api/v1/device-data/lesson-templates") { bearer(specialistTablet.deviceToken) }.bodyAsText()
+        assertTrue(templates.contains("Пары ×3"))
+
+        assertEquals(HttpStatusCode.NoContent, client.post("/api/v1/sessions/${lesson.sessionId}/complete") { bearer(lesson.sessionToken) }.status)
+        val last = json.decodeFromString<List<kz.oyla.server.model.dto.ChildLastLessonDto>>(
+            client.get("/api/v1/device-data/children-last-lessons") { bearer(specialistTablet.deviceToken) }.bodyAsText())
+        assertEquals("Пары и выбор", last.single { it.childId == child.id }.lessonName)
+    }
+
     private fun withServer(block: suspend ApplicationTestBuilder.(InMemorySessionRepository, InMemorySaasRepository, MutableClock) -> Unit) = testApplication {
         val sessions = InMemorySessionRepository()
         val tenants = InMemorySaasRepository()

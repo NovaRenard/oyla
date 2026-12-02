@@ -23,6 +23,11 @@ import kz.oyla.app.data.remote.dto.SessionSummaryResponse
 import kz.oyla.app.data.remote.dto.DeviceLessonResponse
 import kz.oyla.app.data.remote.dto.ChildLessonAssignmentResponse
 import kz.oyla.app.data.remote.dto.CompleteWhiteboardExerciseRequest
+import kz.oyla.app.data.remote.dto.PlanItemDto
+import kz.oyla.app.data.remote.dto.InsertPlanItemsRequest
+import kz.oyla.app.data.remote.dto.RepeatExerciseRequest
+import kz.oyla.app.data.remote.dto.GotoExerciseRequest
+import kz.oyla.app.data.remote.dto.LessonPlanItemInput
 import kz.oyla.app.domain.model.DeviceRole
 
 data class SessionDetails(
@@ -149,6 +154,29 @@ class SessionRepository(
     suspend fun completeWhiteboardExercise(session: SessionDetails, sessionExerciseId: String): ExerciseActionResult<ExerciseStateResponse> =
         api.completeWhiteboardExercise(session.sessionId, session.token, CompleteWhiteboardExerciseRequest(sessionExerciseId))
             .toExerciseResult("Не удалось завершить доску")
+
+    /** Null when the server predates the flexible plan (404/501). */
+    suspend fun getPlan(session: SessionDetails): ExerciseActionResult<List<PlanItemDto>>? =
+        when (val result = api.getPlan(session.sessionId, session.token)) {
+            is NetworkResult.HttpError -> if (result.statusCode == 404 || result.statusCode == 405 || result.statusCode == 501) null else result.toPlanResult("Не удалось загрузить план занятия")
+            else -> result.toPlanResult("Не удалось загрузить план занятия")
+        }
+
+    suspend fun insertExercises(session: SessionDetails, items: List<LessonPlanItemInput>, jump: Boolean): ExerciseActionResult<ExerciseStateResponse> =
+        api.insertExercises(session.sessionId, session.token, InsertPlanItemsRequest(items, jump)).toPlanResult("Не удалось вставить игру")
+
+    suspend fun repeatExercise(session: SessionDetails, currentSessionExerciseId: String): ExerciseActionResult<ExerciseStateResponse> =
+        api.repeatExercise(session.sessionId, session.token, RepeatExerciseRequest(currentSessionExerciseId)).toPlanResult("Не удалось повторить задание")
+
+    suspend fun gotoExercise(session: SessionDetails, sessionExerciseId: String): ExerciseActionResult<ExerciseStateResponse> =
+        api.gotoExercise(session.sessionId, session.token, GotoExerciseRequest(sessionExerciseId)).toPlanResult("Не удалось перейти к заданию")
+
+    /** Plan edits show the server's own words (e.g. «Это задание уже пройдено»). */
+    private fun <T> NetworkResult<T>.toPlanResult(fallback: String): ExerciseActionResult<T> = when (this) {
+        is NetworkResult.Success -> ExerciseActionResult.Success(data)
+        NetworkResult.NetworkError -> ExerciseActionResult.Failure("Соединение потеряно. Переподключаемся…")
+        is NetworkResult.HttpError -> ExerciseActionResult.Failure(clientMessage?.takeIf { it.isNotBlank() } ?: fallback)
+    }
 
     suspend fun getSummary(session: SessionDetails): ExerciseActionResult<SessionSummaryResponse> =
         api.getSummary(session.sessionId, session.token).toExerciseResult("Не удалось загрузить итог занятия")

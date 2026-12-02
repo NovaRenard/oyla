@@ -10,7 +10,55 @@ import kz.oyla.server.model.ActivityType
     val childId: String,
     val childDeviceId: String,
     /** Keeps previously released specialist tablets compatible while they update. */
-    val lessonTemplateId: String = "00000000-0000-0000-0000-000000000201"
+    val lessonTemplateId: String = "00000000-0000-0000-0000-000000000201",
+    /** Non-empty: a lesson the specialist built on the tablet; [lessonTemplateId] is then ignored. */
+    val items: List<LessonPlanItemInput> = emptyList(),
+    val name: String? = null
+)
+
+/** One line of a lesson built on the tablet: an exercise repeated [count] times, generated games at [level]. */
+@Serializable data class LessonPlanItemInput(val exerciseId: String, val count: Int = 1, val level: Int? = null)
+
+@Serializable data class SaveDeviceTemplateRequest(val name: String, val items: List<LessonPlanItemInput>)
+
+/** An exercise the specialist tablet may put into a lesson it builds. */
+@Serializable data class DeviceGameDto(
+    val id: String,
+    val title: String,
+    val activityType: String,
+    val ownership: kz.oyla.server.model.ContentOwnership,
+    val generated: Boolean,
+    val level: Int? = null
+)
+
+@Serializable data class ChildLastLessonDto(
+    val childId: String,
+    val lessonName: String? = null,
+    val lessonTemplateId: String? = null,
+    val startedAt: String,
+    val exerciseCount: Int,
+    val completedCount: Int,
+    val status: SessionStatus
+)
+
+@Serializable data class InsertPlanItemsRequest(val items: List<LessonPlanItemInput>, val jump: Boolean = false)
+@Serializable data class RepeatExerciseRequest(val currentSessionExerciseId: String, val level: Int? = null)
+@Serializable data class GotoExerciseRequest(val sessionExerciseId: String)
+
+/** One row of the running lesson as the specialist sees it in the step strip. */
+@Serializable data class PlanItemDto(
+    val sessionExerciseId: String,
+    val position: Int,
+    val activityType: ActivityType,
+    val title: String,
+    val status: ExerciseStatus,
+    val isCurrent: Boolean,
+    val attemptCount: Int,
+    val incorrectAttempts: Int,
+    /** Completed by the specialist without the child finishing it. */
+    val skipped: Boolean,
+    val level: Int? = null,
+    val sourceExerciseId: String
 )
 
 /** This response is device-only: its specialist session token is never exposed through web history APIs. */

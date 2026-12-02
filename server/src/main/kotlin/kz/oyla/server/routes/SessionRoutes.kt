@@ -19,8 +19,14 @@ import kz.oyla.server.service.SessionEventHub
 import kz.oyla.server.service.ExerciseService
 import kz.oyla.server.service.SessionService
 import kz.oyla.server.service.LessonService
+import kz.oyla.server.service.ContentService
+import kz.oyla.server.service.ApiException
+import kz.oyla.server.model.dto.InsertPlanItemsRequest
+import kz.oyla.server.model.dto.RepeatExerciseRequest
+import kz.oyla.server.model.dto.GotoExerciseRequest
+import kz.oyla.server.model.dto.LessonPlanItemInput
 
-fun Route.sessionRoutes(service: SessionService, exercises: ExerciseService, eventHub: SessionEventHub, lessons: LessonService? = null) {
+fun Route.sessionRoutes(service: SessionService, exercises: ExerciseService, eventHub: SessionEventHub, lessons: LessonService? = null, content: ContentService? = null) {
     route("/api/v1/sessions") {
         post {
             val result = service.create(call.receive<CreateSessionRequest>())
@@ -96,6 +102,35 @@ fun Route.sessionRoutes(service: SessionService, exercises: ExerciseService, eve
             eventHub.publishExerciseChanged(authorized.session.id, state)
             if (state.planCompleted) eventHub.publishExercisePlanCompleted(authorized.session.id, state)
             call.respond(state)
+        }
+        get("/{sessionId}/exercise/plan") {
+            val authorized = service.authorize(call.parameters["sessionId"].orEmpty(), call.bearerToken())
+            call.respond(exercises.plan(authorized))
+        }
+        post("/{sessionId}/exercise/insert") {
+            val authorized = service.authorize(call.parameters["sessionId"].orEmpty(), call.bearerToken())
+            val request = call.receive<InsertPlanItemsRequest>()
+            val centerId = authorized.session.centerId ?: throw ApiException.conflict("Это занятие нельзя менять по ходу")
+            val snapshots = checkNotNull(content) { "Content service is required" }.snapshotItems(centerId, request.items)
+            val result = exercises.insert(authorized, snapshots, request.jump)
+            eventHub.publishExerciseChanged(authorized.session.id, result)
+            call.respond(result)
+        }
+        post("/{sessionId}/exercise/repeat") {
+            val authorized = service.authorize(call.parameters["sessionId"].orEmpty(), call.bearerToken())
+            val request = call.receive<RepeatExerciseRequest>()
+            val centerId = authorized.session.centerId ?: throw ApiException.conflict("Это занятие нельзя менять по ходу")
+            val (sourceId, level) = exercises.currentSource(authorized, request.currentSessionExerciseId)
+            val snapshots = checkNotNull(content) { "Content service is required" }.snapshotItems(centerId, listOf(LessonPlanItemInput(sourceId, 1, request.level ?: level)))
+            val result = exercises.insert(authorized, snapshots, jump = true)
+            eventHub.publishExerciseChanged(authorized.session.id, result)
+            call.respond(result)
+        }
+        post("/{sessionId}/exercise/goto") {
+            val authorized = service.authorize(call.parameters["sessionId"].orEmpty(), call.bearerToken())
+            val result = exercises.goTo(authorized, call.receive<GotoExerciseRequest>().sessionExerciseId)
+            eventHub.publishExerciseChanged(authorized.session.id, result)
+            call.respond(result)
         }
         post("/{sessionId}/exercise/next") {
             val authorized = service.authorize(call.parameters["sessionId"].orEmpty(), call.bearerToken())

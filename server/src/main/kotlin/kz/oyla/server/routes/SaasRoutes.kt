@@ -233,6 +233,16 @@ fun Route.saasRoutes(service: SaasService, lessons: LessonService, content: Cont
                 val device = call.devicePrincipal().device
                 call.respond(content.deviceTemplates(service.specialistDeviceCenter(device)))
             }
+            post("/lesson-templates") {
+                val device = call.devicePrincipal().device
+                val centerId = service.specialistDeviceCenter(device)
+                call.respond(HttpStatusCode.Created, content.createDeviceTemplate(centerId, device.id, call.receive<kz.oyla.server.model.dto.SaveDeviceTemplateRequest>()))
+            }
+            get("/game-catalog") {
+                val device = call.devicePrincipal().device
+                call.respond(content.deviceGameCatalog(service.specialistDeviceCenter(device)))
+            }
+            get("/children-last-lessons") { call.respond(lessons.childrenLastLessons(call.devicePrincipal().device)) }
         }
         route("/api/v1/device-lessons") {
             post { call.respond(HttpStatusCode.Created, lessons.create(call.devicePrincipal().device, call.receive<CreateDeviceLessonRequest>())) }

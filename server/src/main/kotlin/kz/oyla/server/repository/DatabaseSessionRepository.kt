@@ -72,8 +72,8 @@ class DatabaseSessionRepository : SessionRepository {
     }
 
     override suspend fun createManagedSession(session: SessionRecord, participant: LessonParticipantRecord, exercises: List<SessionExerciseRecord>): Boolean = database {
-        require(session.isManaged && session.centerId != null && session.specialistId != null && session.specialistDeviceUuid != null && session.startedAt != null && session.lessonTemplateId != null && session.templateNameSnapshot != null)
-        if (exercises.size !in 1..30 || exercises.map { it.position } != (1..exercises.size).toList() || exercises.count { it.isCurrent } != 1 || exercises.any { it.snapshot == null }) return@database false
+        require(session.isManaged && session.centerId != null && session.specialistId != null && session.specialistDeviceUuid != null && session.startedAt != null && session.templateNameSnapshot != null)
+        if (exercises.size !in 1..kz.oyla.server.service.MaxLessonPlanItems || exercises.map { it.position } != (1..exercises.size).toList() || exercises.count { it.isCurrent } != 1 || exercises.any { it.snapshot == null }) return@database false
         // Lock both device rows in a stable order before checking availability. This closes the
         // race between two specialist tablets attempting to claim the same child tablet.
         connection.prepareStatement("SELECT id FROM devices WHERE id IN (?, ?) ORDER BY id FOR UPDATE").use { statement ->

@@ -36,8 +36,18 @@ data class SpecialistSessionUiState(
     val creationSuccessId: String? = null,
     val sessionEndedId: String? = null,
     val summary: SessionSummaryResponse? = null,
-    val exercise: ExerciseUiState = ExerciseUiState()
-)
+    val exercise: ExerciseUiState = ExerciseUiState(),
+    /** Null when the server predates the flexible plan: the panel then keeps the plain progress bar. */
+    val plan: List<kz.oyla.app.data.remote.dto.PlanItemDto>? = null,
+    /** The next exercise starts by itself a few seconds after the child finishes. */
+    val autoAdvance: Boolean = true,
+    /** Seconds left before the automatic move, while it is counting. */
+    val autoCountdown: Int? = null
+) {
+    val currentPlanItem get() = plan?.firstOrNull { it.isCurrent }
+    /** The first exercise after the current one that has not been done yet. */
+    val nextPendingItem get() = currentPlanItem?.let { current -> plan?.firstOrNull { it.position > current.position && it.status == "PENDING" } }
+}
 
 class SpecialistSessionViewModel(
     private val repository: SessionRepository,
@@ -52,6 +62,8 @@ class SpecialistSessionViewModel(
     private data class StrokeBuffer(val points: MutableList<WhiteboardPointDto> = mutableListOf(), var flushJob: Job? = null)
     private val strokeBuffers = mutableMapOf<String, StrokeBuffer>()
     private val localStrokeIds = mutableSetOf<String>()
+    private var planJob: Job? = null
+    private var autoJob: Job? = null
 
     fun createSession(childName: String) {
         if (_uiState.value.isLoading || childName.trim().isEmpty()) return
@@ -122,6 +134,7 @@ class SpecialistSessionViewModel(
                 is ExerciseActionResult.Failure -> setExercise { it.copy(errorMessage = result.message) }
             }
             setExercise { it.copy(isCommandLoading = false) }
+            refreshPlan()
         }
     }
 
@@ -184,6 +197,7 @@ class SpecialistSessionViewModel(
 
     /** "Next" opens the following task and starts it right away. */
     fun nextExercise() {
+        cancelAutoAdvance()
         val state = _uiState.value
         val session = state.session ?: return
         val id = state.exercise.sessionExerciseId ?: return
@@ -197,6 +211,93 @@ class SpecialistSessionViewModel(
             nextExerciseGuard.release()
             setExercise { it.copy(isCommandLoading = false) }
         }
+    }
+
+    /** «Ещё раз»: a fresh variant of the current exercise follows at once; an unfinished one is closed as skipped. */
+    fun repeatExercise() = planCommand("Не удалось повторить задание", launch = true) { session, state ->
+        val id = state.exercise.sessionExerciseId ?: return@planCommand null
+        repository.repeatExercise(session, id)
+    }
+
+    /** «Пропустить»: moves to the next exercise that has not been done, closing the current one without a mark. */
+    fun skipExercise() = planCommand("Не удалось пропустить задание", launch = true) { session, state ->
+        val target = state.nextPendingItem ?: return@planCommand null
+        repository.gotoExercise(session, target.sessionExerciseId)
+    }
+
+    /** Tap on a step in the strip: jump to any exercise that is still ahead. */
+    fun gotoExercise(sessionExerciseId: String) = planCommand("Не удалось перейти к заданию", launch = true) { session, state ->
+        val target = state.plan?.firstOrNull { it.sessionExerciseId == sessionExerciseId } ?: return@planCommand null
+        if (target.isCurrent || target.status != "PENDING") return@planCommand null
+        repository.gotoExercise(session, sessionExerciseId)
+    }
+
+    /** «Вставить игру»: right after the current exercise; with [startNow] the lesson moves to it immediately. */
+    fun insertExercises(items: List<kz.oyla.app.data.remote.dto.LessonPlanItemInput>, startNow: Boolean) =
+        planCommand("Не удалось вставить игру", launch = startNow) { session, _ -> repository.insertExercises(session, items, startNow) }
+
+    fun setAutoAdvance(enabled: Boolean) {
+        _uiState.value = _uiState.value.copy(autoAdvance = enabled)
+        if (!enabled) cancelAutoAdvance()
+    }
+
+    private fun planCommand(
+        fallback: String, launch: Boolean,
+        block: suspend (SessionDetails, SpecialistSessionUiState) -> ExerciseActionResult<kz.oyla.app.data.remote.dto.ExerciseStateResponse>?
+    ) {
+        val state = _uiState.value
+        val session = state.session ?: return
+        if (state.exercise.isCommandLoading) return
+        cancelAutoAdvance()
+        setExercise { it.copy(isCommandLoading = true, errorMessage = null) }
+        viewModelScope.launch {
+            when (val result = block(session, _uiState.value)) {
+                is ExerciseActionResult.Success -> {
+                    applyStateSnapshot(result.value)
+                    if (launch && result.value.exerciseStatus == "PENDING") launchCurrent(session)
+                }
+                is ExerciseActionResult.Failure -> setExercise { it.copy(errorMessage = result.message.ifBlank { fallback }) }
+                null -> Unit
+            }
+            setExercise { it.copy(isCommandLoading = false) }
+            refreshPlan()
+        }
+    }
+
+    /** Coalesces the bursts of socket events into one plan request. */
+    private fun refreshPlan() {
+        val session = _uiState.value.session ?: return
+        planJob?.cancel()
+        planJob = viewModelScope.launch {
+            delay(150)
+            when (val result = repository.getPlan(session)) {
+                is ExerciseActionResult.Success -> _uiState.value = _uiState.value.copy(plan = result.value)
+                is ExerciseActionResult.Failure -> Unit // keep the last known strip
+                null -> _uiState.value = _uiState.value.copy(plan = null)
+            }
+        }
+    }
+
+    private fun scheduleAutoAdvance() {
+        val state = _uiState.value
+        if (!state.autoAdvance || autoJob?.isActive == true) return
+        val exercise = state.exercise
+        if (exercise.exerciseStatus != ExerciseUiStatus.COMPLETED || exercise.planCompleted || exercise.currentPosition >= exercise.totalExercises) return
+        if (exercise.exercise?.activityType == "WHITEBOARD") return
+        autoJob = viewModelScope.launch {
+            for (left in 3 downTo 1) {
+                _uiState.value = _uiState.value.copy(autoCountdown = left)
+                delay(1_000)
+            }
+            _uiState.value = _uiState.value.copy(autoCountdown = null)
+            autoJob = null
+            nextExercise()
+        }
+    }
+
+    fun cancelAutoAdvance() {
+        autoJob?.cancel(); autoJob = null
+        if (_uiState.value.autoCountdown != null) _uiState.value = _uiState.value.copy(autoCountdown = null)
     }
 
     fun completeWhiteboardExercise() = command("Не удалось завершить доску") { session, state ->
@@ -259,7 +360,7 @@ class SpecialistSessionViewModel(
         viewModelScope.launch {
             when (val result = repository.completeActiveSession()) {
                 is SessionActionResult.Success -> {
-                    socketJob?.cancel(); timerJob?.cancel(); _uiState.value = SpecialistSessionUiState(); onCompleted()
+                    socketJob?.cancel(); timerJob?.cancel(); cancelAutoAdvance(); _uiState.value = SpecialistSessionUiState(); onCompleted()
                 }
                 is SessionActionResult.Failure -> _uiState.value = _uiState.value.copy(isLoading = false, errorMessage = result.error.message)
             }
@@ -315,10 +416,15 @@ class SpecialistSessionViewModel(
                 ))
                 if (event.type == "STATE_SNAPSHOT" && event.sessionExerciseId != null) applyExerciseEvent(event, reset = true)
             }
-            "EXERCISE_CHANGED" -> applyExerciseEvent(event, reset = true)
-            "EXERCISE_SHOWN", "EXERCISE_STARTED", "ANSWER_RECEIVED", "EXERCISE_COMPLETED" -> applyExerciseEvent(event)
+            "EXERCISE_CHANGED" -> { cancelAutoAdvance(); applyExerciseEvent(event, reset = true); refreshPlan() }
+            "EXERCISE_SHOWN", "EXERCISE_STARTED" -> applyExerciseEvent(event)
+            "ANSWER_RECEIVED", "EXERCISE_COMPLETED" -> {
+                applyExerciseEvent(event)
+                refreshPlan()
+                if (_uiState.value.exercise.exerciseStatus == ExerciseUiStatus.COMPLETED) scheduleAutoAdvance()
+            }
             "WHITEBOARD_STROKE_STARTED", "WHITEBOARD_STROKE_POINTS", "WHITEBOARD_STROKE_COMPLETED", "WHITEBOARD_CLEARED", "WHITEBOARD_UNDONE", "WHITEBOARD_CHILD_PERMISSION_CHANGED" -> applyWhiteboardEvent(event)
-            "EXERCISE_PLAN_COMPLETED" -> setExercise { it.copy(planCompleted = true) }
+            "EXERCISE_PLAN_COMPLETED" -> { cancelAutoAdvance(); setExercise { it.copy(planCompleted = true) }; refreshPlan() }
             "SESSION_CANCELLED", "SESSION_COMPLETED" -> {
                 socketJob?.cancel(); timerJob?.cancel()
                 _uiState.value = _uiState.value.copy(errorMessage = "Занятие завершено", sessionEndedId = event.sessionId)
@@ -429,7 +535,7 @@ class SpecialistSessionViewModel(
         }
     }
     private fun defaultWhiteboard(config: kz.oyla.app.data.remote.dto.WhiteboardExerciseConfigDto) = WhiteboardUiState(selectedColor = config.defaultColor, selectedBrushSize = config.defaultBrushSize, childDrawingEnabled = config.childDrawingInitiallyEnabled)
-    override fun onCleared() { socketJob?.cancel(); timerJob?.cancel(); super.onCleared() }
+    override fun onCleared() { socketJob?.cancel(); timerJob?.cancel(); autoJob?.cancel(); planJob?.cancel(); super.onCleared() }
 }
 
 class SpecialistSessionViewModelFactory(

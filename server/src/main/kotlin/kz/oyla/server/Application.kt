@@ -162,7 +162,7 @@ fun Application.module(
     }
     routing {
         healthRoutes()
-        sessionRoutes(sessionService, exerciseService, eventHub, lessonService)
+        sessionRoutes(sessionService, exerciseService, eventHub, lessonService, contentService)
         sessionWebSocketRoutes(sessionService, exerciseService, whiteboardService, eventHub, json)
         contentRoutes(saasService, contentService)
         saasRoutes(saasService, lessonService, contentService, limiter, integrationService)

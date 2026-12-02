@@ -58,6 +58,11 @@ interface ExerciseRepository {
     suspend fun findSessionExerciseById(id: UUID): SessionExerciseRecord?
     suspend fun findSessionExerciseByPosition(sessionId: UUID, position: Int): SessionExerciseRecord?
     suspend fun createSessionExercises(records: List<SessionExerciseRecord>): Int
+    /**
+     * Moves every exercise after [afterPosition] down by `records.size` and inserts [records]
+     * (already numbered afterPosition + 1 …) into the gap, atomically.
+     */
+    suspend fun insertSessionExercisesAfter(sessionId: UUID, afterPosition: Int, records: List<SessionExerciseRecord>): Int
     suspend fun updateSessionExercise(record: SessionExerciseRecord): Boolean
     suspend fun setCurrentExercise(sessionId: UUID, sessionExerciseId: UUID): Boolean
     suspend fun countSessionExercises(sessionId: UUID): Int

@@ -30,6 +30,9 @@ import kz.oyla.app.data.remote.dto.DeviceCatalogSpecialist
 import kz.oyla.app.data.remote.dto.AvailableChildDevice
 import kz.oyla.app.data.remote.dto.ChildLessonAssignmentResponse
 import kz.oyla.app.data.remote.dto.CreateDeviceLessonRequest
+import kz.oyla.app.data.remote.dto.DeviceGame
+import kz.oyla.app.data.remote.dto.ChildLastLesson
+import kz.oyla.app.data.remote.dto.SaveDeviceTemplateRequest
 import kz.oyla.app.data.remote.dto.DeviceLessonResponse
 import kz.oyla.app.data.remote.dto.DeviceLessonTemplate
 import kz.oyla.app.data.remote.dto.SaasErrorResponse
@@ -45,6 +48,10 @@ interface DeviceAuthGateway {
     suspend fun createLesson(deviceToken: String, request: CreateDeviceLessonRequest): NetworkResult<DeviceLessonResponse> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
     suspend fun currentChildAssignment(deviceToken: String): NetworkResult<ChildLessonAssignmentResponse?> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
     suspend fun currentSpecialistLesson(deviceToken: String): NetworkResult<DeviceLessonResponse?> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
+    /** 404 on servers older than the lesson builder: the tablet then hides «Собрать своё». */
+    suspend fun gameCatalog(deviceToken: String): NetworkResult<List<DeviceGame>> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
+    suspend fun childrenLastLessons(deviceToken: String): NetworkResult<List<ChildLastLesson>> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
+    suspend fun saveTemplate(deviceToken: String, request: SaveDeviceTemplateRequest): NetworkResult<DeviceLessonTemplate> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
 }
 
 /**
@@ -99,6 +106,18 @@ class DeviceAuthApiClient(
 
     override suspend fun currentSpecialistLesson(deviceToken: String): NetworkResult<DeviceLessonResponse?> = authenticated(deviceToken) {
         getOptional("/api/v1/device-lessons/current")
+    }
+
+    override suspend fun gameCatalog(deviceToken: String): NetworkResult<List<DeviceGame>> = authenticated(deviceToken) {
+        getWithRetry("/api/v1/device-data/game-catalog")
+    }
+
+    override suspend fun childrenLastLessons(deviceToken: String): NetworkResult<List<ChildLastLesson>> = authenticated(deviceToken) {
+        getWithRetry("/api/v1/device-data/children-last-lessons")
+    }
+
+    override suspend fun saveTemplate(deviceToken: String, request: SaveDeviceTemplateRequest): NetworkResult<DeviceLessonTemplate> = authenticated(deviceToken) {
+        requestJson(HttpMethod.Post, "/api/v1/device-data/lesson-templates", request)
     }
 
     private suspend fun <T> authenticated(deviceToken: String, request: suspend () -> NetworkResult<T>): NetworkResult<T> =

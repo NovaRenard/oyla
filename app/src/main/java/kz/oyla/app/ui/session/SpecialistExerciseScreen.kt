@@ -21,6 +21,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Replay
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.NavigateNext
 import androidx.compose.material.icons.outlined.PersonOutline
@@ -70,12 +76,15 @@ fun SpecialistExerciseScreen(
     viewModel: SpecialistSessionViewModel,
     onCompleted: () -> Unit,
     onOpenSummary: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    /** Library exercises for «Вставить игру»; empty on servers without the flexible plan. */
+    games: List<kz.oyla.app.data.remote.dto.DeviceGame> = emptyList()
 ) {
     val state by viewModel.uiState.collectAsState()
     val exercise = state.exercise
     var showConfirmation by remember { mutableStateOf(false) }
     var showConnectionSettings by remember { mutableStateOf(false) }
+    var showInsert by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { viewModel.restoreActiveSession() }
     LaunchedEffect(state.sessionEndedId) {
         if (state.sessionEndedId != null) { viewModel.consumeSessionEnd(); onCompleted() }
@@ -84,10 +93,13 @@ fun SpecialistExerciseScreen(
     BackHandler(enabled = true) { }
     val childConnected = state.session?.childConnected == true
 
+    val canInsert = state.plan != null && games.isNotEmpty()
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(PultBackground).safeDrawingPadding()) {
         PultTopBar(
             childName = state.session?.childName ?: "—", exercise = exercise, childConnected = childConnected,
-            socketState = state.socketState, onSettings = { showConnectionSettings = true }
+            socketState = state.socketState, onSettings = { showConnectionSettings = true },
+            plan = state.plan, onStep = viewModel::gotoExercise, onInsert = if (canInsert) ({ showInsert = true }) else null
         )
         Row(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -101,6 +113,18 @@ fun SpecialistExerciseScreen(
                     )
                     Spacer(Modifier.width(10.dp))
                     StatusChip(exercise.exerciseStatus)
+                    state.currentPlanItem?.let { current ->
+                        val plan = state.plan.orEmpty()
+                        val sameType = plan.filter { it.sourceExerciseId == current.sourceExerciseId }
+                        val label = buildString {
+                            append(kz.oyla.app.ui.lesson.gameLabel(current.activityType))
+                            if (sameType.size > 1) append(" · повтор ${sameType.indexOfFirst { it.isCurrent } + 1} из ${sameType.size}")
+                            current.level?.let { append(" · ур. $it") }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(label, color = Color(0xFF5B3DB8), fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFEFE7FF)).padding(horizontal = 10.dp, vertical = 3.dp))
+                    }
                     Spacer(Modifier.weight(1f))
                     Text("Экран ребёнка", color = PultMuted, fontSize = 13.sp)
                 }
@@ -134,9 +158,23 @@ fun SpecialistExerciseScreen(
                 exercise = exercise, childConnected = childConnected, socketState = state.socketState,
                 onShow = viewModel::launchExercise, onStart = viewModel::launchExercise, onCompleteExercise = viewModel::completeWhiteboardExercise,
                 onNext = viewModel::nextExercise, onSummary = onOpenSummary, onComplete = { showConfirmation = true },
+                flexible = if (state.plan != null) FlexibleControls(
+                    canRepeat = state.currentPlanItem != null && !exercise.isCommandLoading,
+                    canSkip = state.nextPendingItem != null && !exercise.isCommandLoading,
+                    canInsert = canInsert && !exercise.isCommandLoading,
+                    autoAdvance = state.autoAdvance, countdown = state.autoCountdown,
+                    onRepeat = viewModel::repeatExercise, onSkip = viewModel::skipExercise,
+                    onInsert = { showInsert = true }, onAutoAdvance = viewModel::setAutoAdvance
+                ) else null,
                 modifier = Modifier.weight(.4f).fillMaxHeight()
             )
         }
+    }
+    if (showInsert) InsertGameSheet(
+        games = games, plan = state.plan.orEmpty(), current = state.currentPlanItem,
+        onDismiss = { showInsert = false },
+        onInsert = { items, startNow -> showInsert = false; viewModel.insertExercises(items, startNow) }
+    )
     }
     if (showConfirmation) AlertDialog(
         onDismissRequest = { showConfirmation = false }, title = { Text("Завершить занятие?") },
@@ -170,7 +208,10 @@ private val PultGreen = Color(0xFF2EAD5B)
 private val PultOrange = Color(0xFFF08C00)
 
 @Composable
-private fun PultTopBar(childName: String, exercise: ExerciseUiState, childConnected: Boolean, socketState: SocketConnectionState, onSettings: () -> Unit) {
+private fun PultTopBar(
+    childName: String, exercise: ExerciseUiState, childConnected: Boolean, socketState: SocketConnectionState, onSettings: () -> Unit,
+    plan: List<kz.oyla.app.data.remote.dto.PlanItemDto>? = null, onStep: (String) -> Unit = {}, onInsert: (() -> Unit)? = null
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 10.dp)
@@ -191,7 +232,8 @@ private fun PultTopBar(childName: String, exercise: ExerciseUiState, childConnec
             }
         }
         Spacer(Modifier.width(24.dp))
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (plan != null) StepStrip(plan, onStep, onInsert, Modifier.weight(1f))
+        else Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             (1..exercise.totalExercises.coerceAtLeast(1)).forEach { position ->
                 val done = position < exercise.currentPosition || (position == exercise.currentPosition && exercise.exerciseStatus == ExerciseUiStatus.COMPLETED)
                 val current = position == exercise.currentPosition && !done
@@ -219,7 +261,7 @@ private fun StatusChip(status: ExerciseUiStatus) {
 private fun LivePanel(
     exercise: ExerciseUiState, childConnected: Boolean, socketState: SocketConnectionState,
     onShow: () -> Unit, onStart: () -> Unit, onCompleteExercise: () -> Unit, onNext: () -> Unit, onSummary: () -> Unit,
-    onComplete: () -> Unit, modifier: Modifier
+    onComplete: () -> Unit, flexible: FlexibleControls? = null, modifier: Modifier
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(
@@ -272,9 +314,29 @@ private fun LivePanel(
                 PultButton("Ребёнок выполняет…", Icons.Outlined.PlayArrow, {}, false, primary)
             }
             ExerciseUiStatus.COMPLETED -> if (exercise.currentPosition < exercise.totalExercises) {
-                PultButton("Следующее задание", Icons.Outlined.NavigateNext, onNext, exercise.canMoveToNext(), primary)
+                val countdown = flexible?.countdown
+                PultButton(if (countdown != null) "Следующее через $countdown с" else "Следующее задание", Icons.Outlined.NavigateNext, onNext, exercise.canMoveToNext(), primary)
             } else {
                 PultButton("Посмотреть итог", Icons.Outlined.CheckCircle, onSummary, exercise.canOpenSummary(), primary)
+            }
+        }
+        if (flexible != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                SecondaryAction("Ещё раз", "новый вариант", Icons.Outlined.Replay, flexible.canRepeat, flexible.onRepeat, Modifier.weight(1f))
+                SecondaryAction("Пропустить", "без оценки", Icons.Outlined.SkipNext, flexible.canSkip, flexible.onSkip, Modifier.weight(1f))
+                SecondaryAction("Вставить игру", "после текущей", Icons.Outlined.Add, flexible.canInsert, flexible.onInsert, Modifier.weight(1f))
+            }
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White).clickable { flexible.onAutoAdvance(!flexible.autoAdvance) }
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Автопереход", color = PultInk, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(if (flexible.autoAdvance) "Следующее начнётся само через 3 с" else "Каждое задание запускаете вы",
+                        color = PultMuted, fontSize = 12.sp, maxLines = 1)
+                }
+                Switch(checked = flexible.autoAdvance, onCheckedChange = flexible.onAutoAdvance)
             }
         }
         Button(
@@ -284,6 +346,58 @@ private fun LivePanel(
             modifier = Modifier.fillMaxWidth().height(44.dp)
         ) {
             Icon(Icons.Outlined.StopCircle, null); Spacer(Modifier.width(8.dp)); Text("Завершить занятие", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** Plan editing on servers that support it; null keeps the old panel. */
+internal class FlexibleControls(
+    val canRepeat: Boolean, val canSkip: Boolean, val canInsert: Boolean,
+    val autoAdvance: Boolean, val countdown: Int?,
+    val onRepeat: () -> Unit, val onSkip: () -> Unit, val onInsert: () -> Unit, val onAutoAdvance: (Boolean) -> Unit
+)
+
+@Composable
+private fun SecondaryAction(title: String, caption: String, icon: androidx.compose.ui.graphics.vector.ImageVector, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    Column(
+        modifier.height(78.dp).clip(RoundedCornerShape(14.dp)).background(Color.White).clickable(enabled = enabled, onClick = onClick).padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+    ) {
+        val tint = if (enabled) PultBlue else Color(0xFFB5BDCF)
+        Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
+        Text(title, color = if (enabled) PultInk else Color(0xFFB5BDCF), fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(caption, color = PultMuted, fontSize = 11.sp, maxLines = 1)
+    }
+}
+
+/** Every exercise of the lesson as a tappable icon: green done, red skipped or with mistakes, blue current. */
+@Composable
+private fun StepStrip(plan: List<kz.oyla.app.data.remote.dto.PlanItemDto>, onStep: (String) -> Unit, onInsert: (() -> Unit)?, modifier: Modifier) {
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val currentIndex = plan.indexOfFirst { it.isCurrent }
+    LaunchedEffect(currentIndex, plan.size) { if (currentIndex > 2) listState.animateScrollToItem(currentIndex - 2) }
+    androidx.compose.foundation.lazy.LazyRow(state = listState, modifier = modifier, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        items(plan.size) { index ->
+            val item = plan[index]
+            val done = item.status == "COMPLETED"
+            val troubled = done && (item.skipped || item.incorrectAttempts > 0)
+            val (bg, tint) = when {
+                item.isCurrent -> PultBlue to Color.White
+                troubled -> Color(0xFFFCE7E1) to Color(0xFFC0563F)
+                done -> Color(0xFFE3F5EA) to Color(0xFF1E7A41)
+                else -> Color(0xFFF0F2F7) to Color(0xFF8A93A8)
+            }
+            Box(
+                Modifier.size(38.dp).clip(RoundedCornerShape(11.dp))
+                    .clickable(enabled = !item.isCurrent && item.status == "PENDING") { onStep(item.sessionExerciseId) },
+                contentAlignment = Alignment.Center
+            ) { kz.oyla.app.ui.lesson.GameBadge(item.activityType, size = 38.dp, iconSize = 18.dp, background = bg, tint = tint) }
+        }
+        if (onInsert != null) item {
+            Box(
+                Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).border(2.dp, Color(0xFFB5BDCF), RoundedCornerShape(11.dp)).clickable(onClick = onInsert),
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Outlined.Add, "Вставить игру", tint = PultMuted, modifier = Modifier.size(18.dp)) }
         }
     }
 }

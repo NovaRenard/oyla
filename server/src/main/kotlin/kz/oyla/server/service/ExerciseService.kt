@@ -322,6 +322,88 @@ class ExerciseService(
         }
     }
 
+    /** The whole running lesson for the specialist's step strip. */
+    suspend fun plan(authorized: AuthorizedSession): List<kz.oyla.server.model.dto.PlanItemDto> {
+        requireSpecialist(authorized)
+        return exercises.findSessionExercises(authorized.session.id).map { record ->
+            val attempts = exercises.findAttempts(record.id)
+            kz.oyla.server.model.dto.PlanItemDto(
+                sessionExerciseId = record.id.toString(), position = record.position, activityType = record.activityType(),
+                title = record.snapshot?.title ?: record.exerciseId, status = record.status, isCurrent = record.isCurrent,
+                attemptCount = attempts.size, incorrectAttempts = attempts.count { !it.isCorrect },
+                skipped = record.isSkipped(attempts.size), level = record.snapshot?.gameConfig?.level,
+                sourceExerciseId = record.snapshot?.sourceExerciseId ?: record.exerciseId
+            )
+        }
+    }
+
+    /** Source exercise and level of the current exercise, so «Ещё раз» can draw a fresh variant of it. */
+    suspend fun currentSource(authorized: AuthorizedSession, currentSessionExerciseId: String): Pair<String, Int?> {
+        requireSpecialist(authorized)
+        val current = currentLocked(authorized.session.id)
+        if (current.id != currentSessionExerciseId.toUuid()) throw ApiException.conflict("Текущее задание уже изменилось")
+        val snapshot = current.snapshot ?: throw ApiException.conflict("Это задание нельзя повторить")
+        return snapshot.sourceExerciseId to snapshot.gameConfig?.level
+    }
+
+    /**
+     * Inserts [snapshots] right after the current exercise. With [jump] the lesson moves to the first of them at
+     * once; an unfinished current exercise is then closed as skipped.
+     */
+    suspend fun insert(authorized: AuthorizedSession, snapshots: List<ExerciseSnapshot>, jump: Boolean): ExerciseStateResponse {
+        requireSpecialist(authorized)
+        requireManaged(authorized)
+        if (snapshots.isEmpty()) throw ApiException.validation("Добавьте хотя бы одно упражнение")
+        return locks.withLock(authorized.session.id) {
+            val current = currentLocked(authorized.session.id)
+            if (exercises.countSessionExercises(authorized.session.id) + snapshots.size > kz.oyla.server.service.MaxLessonPlanItems) {
+                throw ApiException.conflict("В занятии может быть не больше ${kz.oyla.server.service.MaxLessonPlanItems} заданий")
+            }
+            val now = clock.instant()
+            val records = snapshots.mapIndexed { index, snapshot ->
+                SessionExerciseRecord(UUID.randomUUID(), authorized.session.id, snapshot.sourceExerciseId, ExerciseStatus.PENDING,
+                    null, null, null, now, current.position + 1 + index, false, snapshot)
+            }
+            exercises.insertSessionExercisesAfter(authorized.session.id, current.position, records)
+            if (jump) moveToLocked(authorized, current, records.first())
+            stateForLocked(authorized)
+        }
+    }
+
+    /** Jumps to any exercise that has not been done yet; an unfinished current one is closed as skipped. */
+    suspend fun goTo(authorized: AuthorizedSession, sessionExerciseId: String): ExerciseStateResponse {
+        requireSpecialist(authorized)
+        requireManaged(authorized)
+        val targetId = sessionExerciseId.toUuid()
+        return locks.withLock(authorized.session.id) {
+            val current = currentLocked(authorized.session.id)
+            if (current.id == targetId) return@withLock stateForLocked(authorized)
+            val target = exercises.findSessionExerciseById(targetId)?.takeIf { it.sessionId == authorized.session.id }
+                ?: throw ApiException.notFound("Упражнение занятия не найдено")
+            if (target.status != ExerciseStatus.PENDING) throw ApiException.conflict("Это задание уже пройдено. Нажмите «Ещё раз», чтобы повторить")
+            moveToLocked(authorized, current, target)
+            stateForLocked(authorized)
+        }
+    }
+
+    private suspend fun moveToLocked(authorized: AuthorizedSession, current: SessionExerciseRecord, target: SessionExerciseRecord) {
+        if (current.status != ExerciseStatus.COMPLETED) {
+            val now = clock.instant()
+            exercises.updateSessionExercise(current.copy(status = ExerciseStatus.COMPLETED, shownAt = current.shownAt ?: now,
+                startedAt = current.startedAt ?: now, completedAt = now))
+            if (current.activityType() == ActivityType.WHITEBOARD) whiteboards?.discardActiveStrokes(current.id)
+        }
+        if (!exercises.setCurrentExercise(authorized.session.id, target.id)) throw ApiException.conflict("Не удалось переключить задание")
+    }
+
+    private fun requireManaged(authorized: AuthorizedSession) {
+        if (!authorized.session.isManaged || authorized.session.centerId == null) throw ApiException.conflict("Это занятие нельзя менять по ходу")
+    }
+
+    /** A game or choice closed with no answer at all was skipped by the specialist; a whiteboard has no answers. */
+    private fun SessionExerciseRecord.isSkipped(attemptCount: Int) =
+        status == ExerciseStatus.COMPLETED && attemptCount == 0 && activityType() != ActivityType.WHITEBOARD
+
     /** WHITEBOARD has no correctness model: only the specialist may complete it explicitly. */
     suspend fun completeWhiteboard(authorized: AuthorizedSession, sessionExerciseId: String): ExerciseStateResponse {
         requireSpecialist(authorized)
@@ -403,16 +485,18 @@ class ExerciseService(
                 add(ExerciseSummaryItemDto(
                     position = record.position, exerciseId = record.exerciseId, activityType = snapshot.activityType,
                     instructionText = snapshot.instructionText, correctOptionLabel = correctLabel ?: snapshot.title,
-                    attemptCount = attempts.size, incorrectAttempts = incorrect, firstAttemptCorrect = incorrect == 0,
+                    attemptCount = attempts.size, incorrectAttempts = incorrect, firstAttemptCorrect = incorrect == 0 && attempts.isNotEmpty(),
                     timeToCorrectMs = duration, startedAt = startedAt.toString(), completedAt = completedAt.toString(), durationMs = duration
                 ))
             } else {
-                val correct = attempts.firstOrNull { it.isCorrect } ?: throw ApiException.planNotCompleted()
+                // Null when the specialist skipped the exercise.
+                val correct = attempts.firstOrNull { it.isCorrect }
+                if (correct == null && record.snapshot == null) throw ApiException.planNotCompleted()
                 add(ExerciseSummaryItemDto(
                     position = record.position, exerciseId = record.exerciseId, activityType = ActivityType.SINGLE_CHOICE, instructionText = definition.instructionText,
-                    correctOptionLabel = definition.options.first { it.id == definition.correctOptionId }.label,
+                    correctOptionLabel = definition.options.firstOrNull { it.id == definition.correctOptionId }?.label.orEmpty(),
                     attemptCount = attempts.size, incorrectAttempts = attempts.count { !it.isCorrect },
-                    firstAttemptCorrect = attempts.firstOrNull()?.isCorrect == true, timeToCorrectMs = correct.responseTimeMs,
+                    firstAttemptCorrect = attempts.firstOrNull()?.isCorrect == true, timeToCorrectMs = correct?.responseTimeMs ?: 0,
                     startedAt = startedAt.toString(), completedAt = completedAt.toString(), durationMs = Duration.between(startedAt, completedAt).toMillis().coerceAtLeast(0)
                 ))
             }

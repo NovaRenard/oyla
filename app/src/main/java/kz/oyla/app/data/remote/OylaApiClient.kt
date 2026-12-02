@@ -32,6 +32,11 @@ import kz.oyla.app.data.remote.dto.AnswerExerciseResponse
 import kz.oyla.app.data.remote.dto.NextExerciseRequest
 import kz.oyla.app.data.remote.dto.SessionSummaryResponse
 import kz.oyla.app.data.remote.dto.CompleteWhiteboardExerciseRequest
+import kz.oyla.app.data.remote.dto.PlanItemDto
+import kz.oyla.app.data.remote.dto.InsertPlanItemsRequest
+import kz.oyla.app.data.remote.dto.RepeatExerciseRequest
+import kz.oyla.app.data.remote.dto.GotoExerciseRequest
+import kz.oyla.app.data.remote.dto.LessonPlanItemInput
 
 interface OylaApi {
     suspend fun createSession(request: CreateSessionRequest): NetworkResult<CreateSessionResponse>
@@ -48,6 +53,11 @@ interface OylaApi {
     suspend fun nextExercise(sessionId: String, token: String, request: NextExerciseRequest): NetworkResult<ExerciseStateResponse> = NetworkResult.HttpError(501)
     suspend fun getSummary(sessionId: String, token: String): NetworkResult<SessionSummaryResponse> = NetworkResult.HttpError(501)
     suspend fun completeWhiteboardExercise(sessionId: String, token: String, request: CompleteWhiteboardExerciseRequest): NetworkResult<ExerciseStateResponse> = NetworkResult.HttpError(501)
+    /** 404 on servers without the flexible plan: the panel then keeps the plain progress bar. */
+    suspend fun getPlan(sessionId: String, token: String): NetworkResult<List<PlanItemDto>> = NetworkResult.HttpError(501)
+    suspend fun insertExercises(sessionId: String, token: String, request: InsertPlanItemsRequest): NetworkResult<ExerciseStateResponse> = NetworkResult.HttpError(501)
+    suspend fun repeatExercise(sessionId: String, token: String, request: RepeatExerciseRequest): NetworkResult<ExerciseStateResponse> = NetworkResult.HttpError(501)
+    suspend fun gotoExercise(sessionId: String, token: String, request: GotoExerciseRequest): NetworkResult<ExerciseStateResponse> = NetworkResult.HttpError(501)
 }
 
 class OylaApiClient(
@@ -122,6 +132,24 @@ class OylaApiClient(
         "/api/v1/sessions/$sessionId/exercise/complete-whiteboard", token, request
     )
 
+    override suspend fun getPlan(sessionId: String, token: String): NetworkResult<List<PlanItemDto>> = request {
+        client.get("${baseUrl.trimEnd('/')}/api/v1/sessions/$sessionId/exercise/plan") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+    }
+
+    override suspend fun insertExercises(sessionId: String, token: String, request: InsertPlanItemsRequest) = requestJsonAuth<ExerciseStateResponse, InsertPlanItemsRequest>(
+        "/api/v1/sessions/$sessionId/exercise/insert", token, request
+    )
+
+    override suspend fun repeatExercise(sessionId: String, token: String, request: RepeatExerciseRequest) = requestJsonAuth<ExerciseStateResponse, RepeatExerciseRequest>(
+        "/api/v1/sessions/$sessionId/exercise/repeat", token, request
+    )
+
+    override suspend fun gotoExercise(sessionId: String, token: String, request: GotoExerciseRequest) = requestJsonAuth<ExerciseStateResponse, GotoExerciseRequest>(
+        "/api/v1/sessions/$sessionId/exercise/goto", token, request
+    )
+
     private suspend fun postNoContent(path: String, token: String): NetworkResult<Unit> = try {
         val response = client.post("${baseUrl.trimEnd('/')}$path") { header(HttpHeaders.Authorization, "Bearer $token") }
         if (response.status == HttpStatusCode.NoContent) NetworkResult.Success(Unit) else response.toError()
@@ -159,7 +187,7 @@ class OylaApiClient(
 
     private suspend fun io.ktor.client.statement.HttpResponse.toError(): NetworkResult.HttpError {
         val error = runCatching { body<ErrorResponse>() }.getOrNull()
-        return NetworkResult.HttpError(status.value, error?.code)
+        return NetworkResult.HttpError(status.value, error?.code, error?.message)
     }
 
     companion object {

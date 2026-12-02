@@ -166,8 +166,42 @@ class ContentService(
 
     suspend fun deviceTemplates(centerId: UUID): List<DeviceLessonTemplateDto> = repository.listTemplates(centerId, LessonTemplateFilter(status = ContentStatus.ACTIVE)).map {
         val exercises=it.items.sortedBy{item->item.position}.mapNotNull{item->repository.findExerciseAccessible(centerId,item.exerciseId)}
-            .map{exercise->kz.oyla.server.model.dto.DeviceTemplateExerciseDto(exercise.title,exercise.activityType.name)}
+            .map{exercise->kz.oyla.server.model.dto.DeviceTemplateExerciseDto(exercise.title,exercise.activityType.name,exercise.id.toString(),exercise.gameConfig?.level)}
         DeviceLessonTemplateDto(it.id.toString(),it.name,it.description,it.ownership,it.items.size,exercises)
+    }
+
+    /** Every active exercise the specialist tablet may put into a lesson it builds itself. */
+    suspend fun deviceGameCatalog(centerId: UUID): List<kz.oyla.server.model.dto.DeviceGameDto> =
+        repository.listExercises(centerId, ContentExerciseFilter(status = ContentStatus.ACTIVE)).map {
+            kz.oyla.server.model.dto.DeviceGameDto(it.id.toString(), it.title, it.activityType.name, it.ownership,
+                it.gameConfig?.generate == true && GameGenerator.supports(it.activityType), it.gameConfig?.level)
+        }
+
+    /**
+     * Snapshots for a lesson built on the tablet or for exercises inserted into a running lesson:
+     * every item repeated `count` times; generated games are drawn afresh for every repeat, at `level` when given.
+     */
+    suspend fun snapshotItems(centerId: UUID, items: List<kz.oyla.server.model.dto.LessonPlanItemInput>, maxTotal: Int = MaxBuiltLessonItems): List<ExerciseSnapshot> {
+        if (items.isEmpty()) throw ApiException.validation("Добавьте хотя бы одно упражнение")
+        if (items.any { it.count !in 1..10 }) throw ApiException.validation("Одно упражнение можно повторить от 1 до 10 раз")
+        if (items.any { level -> level.level != null && level.level !in 1..3 }) throw ApiException.validation("Уровень — от 1 до 3")
+        if (items.sumOf { it.count } > maxTotal) throw ApiException.validation("В занятии может быть не больше $maxTotal заданий")
+        return buildList { for (item in items) {
+            val exercise = repository.findExerciseAccessible(centerId, item.exerciseId.uuidOrNull("Упражнение"))
+                ?.takeIf { it.status == ContentStatus.ACTIVE } ?: throw ApiException.validation("Упражнение недоступно этому центру")
+            repeat(item.count) { add(exercise.toSnapshot(item.level)) }
+        } }
+    }
+
+    /** «Сохранить для центра» on the specialist tablet: the built lesson becomes a centre template. */
+    suspend fun createDeviceTemplate(centerId: UUID, deviceId: UUID, request: kz.oyla.server.model.dto.SaveDeviceTemplateRequest): DeviceLessonTemplateDto {
+        if (request.items.any { it.count !in 1..10 }) throw ApiException.validation("Одно упражнение можно повторить от 1 до 10 раз")
+        val now = clock.instant(); val id = UUID.randomUUID()
+        val inputs = request.items.flatMap { item -> List(item.count) { LessonTemplateItemInput(item.exerciseId) } }
+        val record = LessonTemplateRecord(id, centerId, ContentOwnership.CENTER, request.name.required("Название", 160), null, ContentStatus.ACTIVE, now, now, templateItems(centerId, id, inputs))
+        repository.insertTemplate(record)
+        tenants.recordAudit(AuditLogRecord(UUID.randomUUID(), centerId, AuditActorType.DEVICE, deviceId, "LESSON_TEMPLATE_CREATED", "LESSON_TEMPLATE", id, "{}", null, now))
+        return deviceTemplates(centerId).first { it.id == id.toString() }
     }
 
     /** Called before managed-session creation; all mutable definitions are copied here. */
@@ -388,9 +422,10 @@ class ContentService(
     }
     private fun MediaAssetRecord.toDto()=MediaAssetDto(id.toString(),ownership,type,originalFilename,mimeType,sizeBytes,id.url(),createdAt.toString())
     /** `generate = true` content gets a fresh random variant; everything else is copied as stored. */
-    private fun ContentExerciseRecord.toSnapshot(): ExerciseSnapshot {
-        val game = gameConfig
-        if (game == null || !game.generate || !GameGenerator.supports(activityType)) return copiedSnapshot()
+    private fun ContentExerciseRecord.toSnapshot(level: Int? = null): ExerciseSnapshot {
+        val stored = gameConfig
+        if (stored == null || !stored.generate || !GameGenerator.supports(activityType)) return copiedSnapshot()
+        val game = if (level != null) stored.copy(level = level) else stored
         val generated = try { GameGenerator.generate(activityType, game, random) }
             catch (error: GenerationException) { throw ApiException.conflict("Не удалось составить упражнение «$title»: ${error.message}") }
         return ExerciseSnapshot(id.toString(), activityType, title, instructionText, instructionAudioAssetId?.toString(), instructionAudioAssetId?.url(), localAudioAssetKey,
@@ -456,3 +491,8 @@ class ContentService(
         )
     }
 }
+
+/** A lesson built on the tablet starts with at most this many exercises. */
+const val MaxBuiltLessonItems = 40
+/** Exercises inserted while the lesson runs may grow it up to this size. */
+const val MaxLessonPlanItems = 100

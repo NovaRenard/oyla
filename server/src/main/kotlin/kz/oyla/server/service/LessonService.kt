@@ -48,7 +48,7 @@ class LessonService(
         val specialistId = request.specialistId.uuid("Специалист")
         val childId = request.childId.uuid("Ребёнок")
         val childDeviceId = request.childDeviceId.uuid("Детский планшет")
-        val templateId = request.lessonTemplateId.uuid("Шаблон занятия")
+        val templateId = if (request.items.isEmpty()) request.lessonTemplateId.uuid("Шаблон занятия") else null
         val specialist = tenants.findSpecialist(center.id, specialistId)?.takeIf { it.status == SpecialistStatus.ACTIVE } ?: throw ApiException.specialistNotFound()
         val child = tenants.findChild(center.id, childId)?.takeIf { it.status == ChildStatus.ACTIVE } ?: throw ApiException.childNotFound()
         val childDevice = tenants.findDevice(center.id, childDeviceId)
@@ -57,7 +57,12 @@ class LessonService(
         if (sessions.isManagedDeviceBusy(specialistDevice.id) || sessions.isManagedDeviceBusy(childDevice.id)) {
             throw ApiException.conflict("Один из планшетов уже участвует в активном занятии")
         }
-        val template = content.snapshotTemplate(center.id, templateId)
+        val template = if (templateId != null) content.snapshotTemplate(center.id, templateId) else kz.oyla.server.model.LessonTemplateSnapshot(
+            id = BuiltLessonMarker,
+            name = request.name?.trim()?.take(160)?.takeIf { it.isNotEmpty() } ?: "Своё занятие",
+            description = null,
+            exercises = content.snapshotItems(center.id, request.items)
+        )
         if (template.exercises.any { it.activityType == ActivityType.WHITEBOARD }) {
             if (!specialistDevice.supportsWhiteboard() || !childDevice.supportsWhiteboard()) {
                 throw ApiException.conflict("Шаблон содержит «Белую доску». Обновите оба планшета до версии Oyla 2.0 или новее")
@@ -70,7 +75,7 @@ class LessonService(
                 specialistDeviceId = specialistDevice.id.toString(), specialistToken = codes.nextAccessToken(), childDeviceId = childDevice.id.toString(),
                 childToken = codes.nextAccessToken(), createdAt = now, expiresAt = now.plus(Duration.ofDays(365)), connectedAt = now, completedAt = null,
                 centerId = center.id, specialistId = specialist.id, specialistDeviceUuid = specialistDevice.id, startedAt = now, isManaged = true,
-                lessonTemplateId = template.id, templateNameSnapshot = template.name
+                lessonTemplateId = template.id.takeIf { it != BuiltLessonMarker }, templateNameSnapshot = template.name
             )
             val participant = LessonParticipantRecord(UUID.randomUUID(), session.id, child.id, childDevice.id, now)
             val snapshotRows = template.exercises.mapIndexed { index, snapshot ->
@@ -101,6 +106,25 @@ class LessonService(
         val specialist = tenants.findSpecialist(active.centerId, checkNotNull(lesson.session.specialistId)) ?: return null
         val child = tenants.findChild(active.centerId, lesson.participant.childId) ?: return null
         return lesson.session.toDeviceResponse(specialist.fullName(), child.id, child.fullName(), lesson.exerciseCount)
+    }
+
+    /** The newest lesson of every active child, for «В прошлый раз…» on the specialist tablet. */
+    suspend fun childrenLastLessons(device: DeviceRecord): List<kz.oyla.server.model.dto.ChildLastLessonDto> {
+        val active = requireActiveDevice(device, DeviceRole.SPECIALIST)
+        return sessions.listManagedLessons(active.centerId)
+            .groupBy { it.participant.childId }
+            .mapNotNull { (childId, lessons) ->
+                val last = lessons.maxByOrNull { it.session.startedAt ?: it.session.createdAt } ?: return@mapNotNull null
+                val detail = sessions.getManagedLesson(active.centerId, last.session.id)
+                kz.oyla.server.model.dto.ChildLastLessonDto(
+                    childId = childId.toString(), lessonName = last.session.templateNameSnapshot,
+                    lessonTemplateId = last.session.lessonTemplateId?.toString(),
+                    startedAt = (last.session.startedAt ?: last.session.createdAt).toString(),
+                    exerciseCount = last.exerciseCount,
+                    completedCount = detail?.exercises?.count { it.status == ExerciseStatus.COMPLETED && it.attemptCount > 0 || it.status == ExerciseStatus.COMPLETED && it.activityType == ActivityType.WHITEBOARD } ?: 0,
+                    status = last.session.status
+                )
+            }
     }
 
     suspend fun availableChildDevices(device: DeviceRecord): List<DeviceDto> {
@@ -174,6 +198,10 @@ class LessonService(
     private fun DeviceRecord.supportsWhiteboard(): Boolean {
         val numbers = appVersion.orEmpty().split('.', '-', '_').mapNotNull { it.toIntOrNull() }
         return numbers.firstOrNull()?.let { major -> major > 2 || (major == 2 && (numbers.getOrNull(1) ?: 0) >= 0) } == true
+    }
+    private companion object {
+        /** Stands in for the template id of a lesson built on the tablet; never stored. */
+        val BuiltLessonMarker: UUID = UUID(0, 0)
     }
     private fun String.uuid(label: String): UUID = runCatching { UUID.fromString(this) }.getOrElse { throw ApiException.validation("Некорректный идентификатор: $label") }
 }

@@ -47,9 +47,12 @@ class DatabaseExerciseRepository : ExerciseRepository {
         }
     }
 
-    override suspend fun createSessionExercises(records: List<SessionExerciseRecord>): Int = database {
-        if (records.isEmpty()) return@database 0
-        connection.prepareStatement(
+    override suspend fun createSessionExercises(records: List<SessionExerciseRecord>): Int = database { insertRows(records) }
+
+    /** Runs inside the caller's transaction. */
+    private fun insertRows(records: List<SessionExerciseRecord>): Int {
+        if (records.isEmpty()) return 0
+        return connection.prepareStatement(
             """INSERT INTO session_exercises
                (id, session_id, exercise_id, status, shown_at, started_at, completed_at, created_at, position, is_current, source_exercise_id, activity_type, snapshot_json)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
@@ -73,6 +76,18 @@ class DatabaseExerciseRepository : ExerciseRepository {
             }
             statement.executeBatch().sumOf { if (it > 0) it else 0 }
         }
+    }
+
+    override suspend fun insertSessionExercisesAfter(sessionId: UUID, afterPosition: Int, records: List<SessionExerciseRecord>): Int = database {
+        if (records.isEmpty()) return@database 0
+        // Two steps through a +1000 offset keep UNIQUE(session_id, position) valid after every statement.
+        connection.prepareStatement("UPDATE session_exercises SET position = position + 1000 WHERE session_id = ? AND position > ?").use {
+            it.setObject(1, sessionId); it.setInt(2, afterPosition); it.executeUpdate()
+        }
+        connection.prepareStatement("UPDATE session_exercises SET position = position - 1000 + ? WHERE session_id = ? AND position > 1000").use {
+            it.setInt(1, records.size); it.setObject(2, sessionId); it.executeUpdate()
+        }
+        insertRows(records)
     }
 
     override suspend fun updateSessionExercise(record: SessionExerciseRecord): Boolean = database {
