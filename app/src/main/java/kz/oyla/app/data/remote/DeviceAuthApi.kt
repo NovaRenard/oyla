@@ -26,6 +26,7 @@ import kz.oyla.app.data.remote.dto.ActivateDeviceResponse
 import kz.oyla.app.data.remote.dto.DeviceAuthMeResponse
 import kz.oyla.app.data.remote.dto.DeviceHeartbeatRequest
 import kz.oyla.app.data.remote.dto.DeviceCatalogChild
+import kz.oyla.app.data.remote.dto.GoalPlan
 import kz.oyla.app.data.remote.dto.DeviceCatalogSpecialist
 import kz.oyla.app.data.remote.dto.AvailableChildDevice
 import kz.oyla.app.data.remote.dto.ChildLessonAssignmentResponse
@@ -52,6 +53,8 @@ interface DeviceAuthGateway {
     suspend fun gameCatalog(deviceToken: String): NetworkResult<List<DeviceGame>> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
     suspend fun childrenLastLessons(deviceToken: String): NetworkResult<List<ChildLastLesson>> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
     suspend fun saveTemplate(deviceToken: String, request: SaveDeviceTemplateRequest): NetworkResult<DeviceLessonTemplate> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
+    /** 404 on servers without the skill map: the tablet then shows no goals. */
+    suspend fun goalPlan(deviceToken: String, childId: String): NetworkResult<GoalPlan> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
 }
 
 /**
@@ -114,6 +117,10 @@ class DeviceAuthApiClient(
 
     override suspend fun childrenLastLessons(deviceToken: String): NetworkResult<List<ChildLastLesson>> = authenticated(deviceToken) {
         getWithRetry("/api/v1/device-data/children-last-lessons")
+    }
+
+    override suspend fun goalPlan(deviceToken: String, childId: String): NetworkResult<GoalPlan> = authenticated(deviceToken) {
+        getWithRetry("/api/v1/device-data/children/$childId/goal-plan")
     }
 
     override suspend fun saveTemplate(deviceToken: String, request: SaveDeviceTemplateRequest): NetworkResult<DeviceLessonTemplate> = authenticated(deviceToken) {

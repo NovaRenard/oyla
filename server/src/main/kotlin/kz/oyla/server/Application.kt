@@ -174,7 +174,7 @@ fun Application.module(
         sessionWebSocketRoutes(sessionService, exerciseService, whiteboardService, eventHub, json)
         contentRoutes(saasService, contentService)
         skillRoutes(saasService, skillService)
-        saasRoutes(saasService, lessonService, contentService, limiter, integrationService)
+        saasRoutes(saasService, lessonService, contentService, limiter, integrationService, skillService)
     }
 }
 

@@ -50,6 +50,24 @@ import kz.oyla.app.domain.model.DeviceRole
     val level: Int? = null
 )
 
+/** An active goal of the child from the skill map; [exerciseIds] are all exercises that train it. */
+@Serializable data class GoalPlanGoal(
+    val skillId: String,
+    val code: String,
+    val title: String,
+    val category: String = "",
+    val level: String? = null,
+    val exerciseIds: List<String> = emptyList()
+)
+
+/** «Собрать занятие под цели»: the server picks exercises for the child's goals in the builder's own item shape. */
+@Serializable data class GoalPlan(
+    val childId: String,
+    val goals: List<GoalPlanGoal> = emptyList(),
+    val items: List<LessonPlanItemInput> = emptyList(),
+    val name: String = "Под цели"
+)
+
 @Serializable data class SaveDeviceTemplateRequest(val name: String, val items: List<LessonPlanItemInput>)
 
 @Serializable data class ChildLastLesson(

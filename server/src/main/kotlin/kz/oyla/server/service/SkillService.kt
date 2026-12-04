@@ -14,6 +14,9 @@ import kz.oyla.server.model.SkillGoalStatus
 import kz.oyla.server.model.SkillLevel
 import kz.oyla.server.model.SkillRecord
 import kz.oyla.server.model.dto.ChildSkillCategoryDto
+import kz.oyla.server.model.dto.GoalPlanDto
+import kz.oyla.server.model.dto.GoalPlanGoalDto
+import kz.oyla.server.model.dto.LessonPlanItemInput
 import kz.oyla.server.model.dto.ChildSkillDto
 import kz.oyla.server.model.dto.ChildSkillProfileDto
 import kz.oyla.server.model.dto.CreateSkillAssessmentRequest
@@ -162,6 +165,42 @@ class SkillService(
         return skills.listGoals(context.center.id, childId).filter { it.status == SkillGoalStatus.ACTIVE }.map { it.toDto(catalog) }
     }
 
+    /**
+     * «Собрать занятие под цели» on the specialist tablet: for every active goal, up to two exercises that
+     * train that skill. Generated games are repeated twice (each repeat is a new variant) at a level that
+     * follows the child's current level of the skill. A goal without exercises is still listed, so the
+     * tablet can say so.
+     */
+    suspend fun goalPlan(centerId: UUID, childId: UUID): GoalPlanDto {
+        tenants.findChild(centerId, childId)?.takeIf { it.status == kz.oyla.server.model.ChildStatus.ACTIVE } ?: throw ApiException.childNotFound()
+        val catalog = skills.listSkills().associateBy { it.id }
+        val goals = skills.listGoals(centerId, childId).filter { it.status == SkillGoalStatus.ACTIVE }.sortedBy { it.createdAt }
+        val current = levels(skills.listAssessments(centerId, childId))
+        val exercises = content.listExercises(centerId, ContentExerciseFilter(status = kz.oyla.server.model.ContentStatus.ACTIVE))
+        val links = skills.exerciseSkills(exercises.map { it.id })
+        val goalSkillIds = goals.map { it.skillId }.toSet()
+        // Exercises that train several goals at once go first; the centre's own exercises before Oyla's.
+        val ranked = exercises.sortedWith(compareByDescending<kz.oyla.server.model.ContentExerciseRecord> { e -> links[e.id].orEmpty().count { it in goalSkillIds } }
+            .thenBy { if (it.ownership == ContentOwnership.CENTER) 0 else 1 }.thenBy { it.title })
+        val used = linkedMapOf<UUID, LessonPlanItemInput>()
+        val goalDtos = goals.map { goal ->
+            val skill = catalog.getValue(goal.skillId)
+            val matching = ranked.filter { goal.skillId in links[it.id].orEmpty() }
+            val usedTypes = used.keys.mapNotNull { id -> exercises.firstOrNull { it.id == id }?.activityType }.toMutableSet()
+            // Prefer game types not yet in the lesson, so the child does not see the same game twice.
+            val picked = (matching.filter { it.activityType !in usedTypes } + matching).distinctBy { it.id }
+                .filter { it.id !in used }.take(ExercisesPerGoal)
+            picked.forEach { exercise ->
+                val generated = exercise.gameConfig?.generate == true && GameGenerator.supports(exercise.activityType)
+                val level = if (!generated) null else when (current[goal.skillId]?.first) { SkillLevel.PROMPTED -> 2; SkillLevel.ACQUIRED -> 3; else -> 1 }
+                if (used.values.sumOf { it.count } < MaxGoalPlanTasks) used[exercise.id] = LessonPlanItemInput(exercise.id.toString(), if (generated) 2 else 1, level)
+            }
+            GoalPlanGoalDto(skill.id.toString(), skill.code, skill.title, skill.category, current[goal.skillId]?.first, matching.map { it.id.toString() })
+        }
+        val codes = goals.map { catalog.getValue(it.skillId).code }
+        return GoalPlanDto(childId.toString(), goalDtos, used.values.toList(), if (codes.isEmpty()) "Под цели" else "Под цели: ${codes.take(4).joinToString(", ")}")
+    }
+
     private suspend fun resolveSkills(raw: List<String>): List<SkillRecord> {
         val catalog = skills.listSkills().associateBy { it.id }
         val ids = raw.map { it.toUuid("Некорректный навык") }
@@ -206,6 +245,8 @@ class SkillService(
     private companion object {
         const val MaxExerciseSkills = 8
         const val MaxActiveGoals = 10
+        const val ExercisesPerGoal = 2
+        const val MaxGoalPlanTasks = 12
         val editorRoles = setOf(MembershipRole.OWNER, MembershipRole.ADMIN, MembershipRole.METHODIST)
         val managementRoles = setOf(MembershipRole.OWNER, MembershipRole.ADMIN)
         fun exerciseNotFound() = ApiException.notFound("Упражнение не найдено")

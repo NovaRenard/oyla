@@ -20,6 +20,7 @@ import kz.oyla.app.data.remote.dto.DeviceLessonResponse
 import kz.oyla.app.data.remote.dto.DeviceLessonTemplate
 import kz.oyla.app.data.remote.dto.DeviceGame
 import kz.oyla.app.data.remote.dto.ChildLastLesson
+import kz.oyla.app.data.remote.dto.GoalPlan
 import kz.oyla.app.data.remote.dto.LessonPlanItemInput
 import kz.oyla.app.data.remote.dto.SaveDeviceTemplateRequest
 import kz.oyla.app.data.session.SessionRepository
@@ -38,6 +39,10 @@ data class ManagedLessonLaunchState(
     val queue: List<BuiltItem> = emptyList(),
     /** Name of the ready lesson the queue was copied from, if any. */
     val queueBase: String? = null,
+    /** Set when the queue came from «Собрать под цели»: the lesson keeps that name. */
+    val queueName: String? = null,
+    /** Goal plans by child id; a child without an entry has not been loaded or the server has no skill map. */
+    val goalPlans: Map<String, GoalPlan> = emptyMap(),
     val childQuery: String = "",
     val savedMessage: String? = null,
     val children: List<DeviceCatalogChild> = emptyList(),
@@ -64,6 +69,10 @@ data class ManagedLessonLaunchState(
     val visibleChildren get() = childQuery.trim().takeIf { it.isNotEmpty() }?.let { q ->
         children.filter { "${it.firstName} ${it.lastName.orEmpty()}".contains(q, ignoreCase = true) }
     } ?: children
+    val goalPlan get() = childId?.let(goalPlans::get)?.takeIf { it.goals.isNotEmpty() }
+    /** The plan can fill the builder only with exercises this tablet knows from the game catalog. */
+    val goalItems get() = goalPlan?.items.orEmpty().mapNotNull { item -> games.firstOrNull { it.id == item.exerciseId }?.let { BuiltItem(it, item.count, item.level ?: it.level) } }
+    val builtLessonName get() = queueName ?: queueBase?.let { "$it — изменённое" } ?: "Своё занятие"
     /** A ready lesson can be opened in the builder only when the server tells which exercises it holds. */
     val canEditTemplate get() = builderAvailable && template?.exercises?.isNotEmpty() == true && template?.exercises?.all { it.exerciseId != null } == true
 }
@@ -106,6 +115,8 @@ class ManagedLessonLaunchViewModel(
                     lessonTemplateId = _uiState.value.lessonTemplateId?.takeIf { id -> templates.data.any { it.id == id } },
                     catalogLoading = false
                 )
+                // After the state above is published, so a fast answer is not overwritten by it.
+                _uiState.value.childId?.let(::loadGoalPlan)
             } else _uiState.value = _uiState.value.copy(catalogLoading = false, errorMessage = errorMessage(children, specialists, templates))
         }
     }
@@ -114,7 +125,27 @@ class ManagedLessonLaunchViewModel(
         _uiState.value = _uiState.value.copy(specialistId = id, errorMessage = null)
         viewModelScope.launch { lastSpecialists.saveLastSpecialistId(id) }
     }
-    fun selectChild(id: String) { _uiState.value = _uiState.value.copy(childId = id, errorMessage = null) }
+    fun selectChild(id: String) { _uiState.value = _uiState.value.copy(childId = id, errorMessage = null); loadGoalPlan(id) }
+
+    private var goalPlanJob: Job? = null
+
+    /** Goals change on the web between lessons, so the plan is fetched afresh each time a child is picked. */
+    private fun loadGoalPlan(childId: String) {
+        goalPlanJob?.cancel()
+        goalPlanJob = viewModelScope.launch {
+            val plan = (gateway.goalPlan(deviceToken, childId) as? NetworkResult.Success)?.data ?: return@launch
+            _uiState.value = _uiState.value.copy(goalPlans = _uiState.value.goalPlans + (childId to plan))
+        }
+    }
+
+    /** «Собрать под цели»: the server's plan goes into the builder, where it can still be changed. */
+    fun buildForGoals() {
+        val state = _uiState.value
+        val plan = state.goalPlan ?: return
+        val items = state.goalItems
+        if (items.isEmpty()) return
+        _uiState.value = state.copy(queue = items, queueBase = null, queueName = plan.name, tab = LessonTab.BUILD, errorMessage = null, savedMessage = null)
+    }
     fun selectChildDevice(id: String) { _uiState.value = _uiState.value.copy(childDeviceId = id, errorMessage = null) }
     fun selectTemplate(id: String) { _uiState.value = _uiState.value.copy(lessonTemplateId = id, errorMessage = null) }
     fun setTab(tab: LessonTab) { _uiState.value = _uiState.value.copy(tab = tab, errorMessage = null, savedMessage = null) }
@@ -132,7 +163,7 @@ class ManagedLessonLaunchViewModel(
         val target = index + delta
         if (index !in queue.indices || target !in queue.indices) queue else queue.toMutableList().apply { add(target, removeAt(index)) }
     }
-    fun clearQueue() { _uiState.value = _uiState.value.copy(queue = emptyList(), queueBase = null) }
+    fun clearQueue() { _uiState.value = _uiState.value.copy(queue = emptyList(), queueBase = null, queueName = null) }
 
     private fun editQueue(update: (List<BuiltItem>) -> List<BuiltItem>) {
         _uiState.value = _uiState.value.copy(queue = update(_uiState.value.queue), errorMessage = null, savedMessage = null)
@@ -150,7 +181,7 @@ class ManagedLessonLaunchViewModel(
             if (last != null && last.game.id == game.id) items[items.lastIndex] = last.copy(count = last.count + 1)
             else items += BuiltItem(game, 1, exercise.level ?: game.level)
         }
-        _uiState.value = state.copy(queue = items, queueBase = template.name, tab = LessonTab.BUILD, errorMessage = null, savedMessage = null)
+        _uiState.value = state.copy(queue = items, queueBase = template.name, queueName = null, tab = LessonTab.BUILD, errorMessage = null, savedMessage = null)
     }
 
     /** «Повторить»: picks the child's last ready lesson again; generated games get new variants on the server. */
@@ -217,8 +248,7 @@ class ManagedLessonLaunchViewModel(
         val deviceId = state.childDeviceId ?: return
         val request = if (state.tab == LessonTab.BUILD) {
             if (state.queue.isEmpty()) return
-            CreateDeviceLessonRequest(specialistId, childId, deviceId, items = state.queue.toItems(),
-                name = state.queueBase?.let { "$it — изменённое" } ?: "Своё занятие")
+            CreateDeviceLessonRequest(specialistId, childId, deviceId, items = state.queue.toItems(), name = state.builtLessonName)
         } else CreateDeviceLessonRequest(specialistId, childId, deviceId, state.lessonTemplateId ?: return)
         if (state.isLoading) return
         _uiState.value = state.copy(isLoading = true, errorMessage = null, createdLesson = null)

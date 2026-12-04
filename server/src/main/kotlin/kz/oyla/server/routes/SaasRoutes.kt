@@ -38,7 +38,7 @@ import kz.oyla.server.service.ContentService
 import kz.oyla.server.service.ExternalIntegrationService
 import kz.oyla.server.util.ActivationRateLimiter
 
-fun Route.saasRoutes(service: SaasService, lessons: LessonService, content: ContentService, activationRateLimiter: ActivationRateLimiter, integrations: ExternalIntegrationService) {
+fun Route.saasRoutes(service: SaasService, lessons: LessonService, content: ContentService, activationRateLimiter: ActivationRateLimiter, integrations: ExternalIntegrationService, skills: kz.oyla.server.service.SkillService) {
     route("/api/v1/auth") {
         post("/register-center") {
             if (!service.publicRegistrationAllowed) throw ApiException.registrationDisabled()
@@ -250,6 +250,10 @@ fun Route.saasRoutes(service: SaasService, lessons: LessonService, content: Cont
             get("/game-catalog") {
                 val device = call.devicePrincipal().device
                 call.respond(content.deviceGameCatalog(service.specialistDeviceCenter(device)))
+            }
+            get("/children/{childId}/goal-plan") {
+                val device = call.devicePrincipal().device
+                call.respond(skills.goalPlan(service.specialistDeviceCenter(device), call.uuidParameter("childId")))
             }
             get("/children-last-lessons") { call.respond(lessons.childrenLastLessons(call.devicePrincipal().device)) }
         }

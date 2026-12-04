@@ -149,6 +149,50 @@ class SkillRoutesTest {
         assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/exercises/${copy.id}/skills") { bearer(other.accessToken) }.status)
     }
 
+    @Test fun `specialist tablet gets a lesson plan built from the child's goals`() = withServer {
+        val owner = register("plan@example.com"); val token = owner.accessToken
+        val child = createChild(token, "Амир")
+        assess(token, child.id, null, "Л4" to SkillLevel.PROMPTED)
+        setGoals(token, child.id, "Л4", "Л12", "И1")
+        val tablet = activateDevice(token, "Кабинет 1 — специалист", "SPECIALIST", "plan-specialist")
+
+        val plan = goalPlan(tablet, child.id)
+        assertEquals(listOf("Л4", "Л12", "И1"), plan.goals.map { it.code })
+        assertEquals("Под цели: Л4, Л12, И1", plan.name)
+        assertEquals(SkillLevel.PROMPTED, plan.goals[0].level)
+        assertTrue("no exercise trains И1 yet", plan.goals[2].exerciseIds.isEmpty())
+        assertTrue(plan.items.isNotEmpty() && plan.items.sumOf { it.count } <= 12)
+        assertEquals(plan.items.size, plan.items.map { it.exerciseId }.toSet().size)
+        val links = plan.items.associate { it.exerciseId to exerciseSkills(token, it.exerciseId).skillIds }
+        assertTrue(links.values.any { skill("Л4") in it }); assertTrue(links.values.any { skill("Л12") in it })
+        // A generated game for a goal done with prompting runs at the middle level, twice.
+        val oddOne = plan.items.first { skill("Л4") in links.getValue(it.exerciseId) && it.level != null }
+        assertEquals(2, oddOne.level); assertEquals(2, oddOne.count)
+
+        // The plan is exactly what a lesson built by hand sends.
+        val specialistId = json.decodeFromString<kz.oyla.server.model.dto.SpecialistDto>(client.post("/api/v1/specialists") { bearer(token); jsonBody("""{"firstName":"Айгерим"}""") }.bodyAsText()).id
+        val childTablet = activateDevice(token, "Кабинет 1 — детский", "CHILD", "plan-child")
+        val created = client.post("/api/v1/device-lessons") { bearer(tablet.deviceToken); jsonBody(json.encodeToString(kz.oyla.server.model.dto.CreateDeviceLessonRequest.serializer(),
+            kz.oyla.server.model.dto.CreateDeviceLessonRequest(specialistId, child.id, childTablet.deviceId, items = plan.items, name = plan.name))) }
+        assertEquals(HttpStatusCode.Created, created.status)
+
+        assertEquals(HttpStatusCode.Forbidden, client.get("/api/v1/device-data/children/${child.id}/goal-plan") { bearer(childTablet.deviceToken) }.status)
+        val other = register("plan-other@example.com"); val stranger = createChild(other.accessToken, "Чужой")
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/device-data/children/${stranger.id}/goal-plan") { bearer(tablet.deviceToken) }.status)
+        val noGoals = createChild(token, "Без целей")
+        assertTrue(goalPlan(tablet, noGoals.id).let { it.goals.isEmpty() && it.items.isEmpty() })
+    }
+
+    private suspend fun ApplicationTestBuilder.activateDevice(token: String, name: String, role: String, uid: String): kz.oyla.server.model.dto.ActivateDeviceResponse {
+        val code = json.decodeFromString<kz.oyla.server.model.dto.CreateActivationCodeResponse>(client.post("/api/v1/devices/activation-codes") { bearer(token); jsonBody("""{"deviceName":"$name","deviceRole":"$role"}""") }.bodyAsText())
+        return json.decodeFromString(client.post("/api/v1/device-auth/activate") { jsonBody("""{"activationCode":"${code.activationCode}","deviceUid":"$uid"}""") }.bodyAsText())
+    }
+    private suspend fun ApplicationTestBuilder.goalPlan(tablet: kz.oyla.server.model.dto.ActivateDeviceResponse, childId: String): kz.oyla.server.model.dto.GoalPlanDto {
+        val response = client.get("/api/v1/device-data/children/$childId/goal-plan") { bearer(tablet.deviceToken) }
+        assertEquals(HttpStatusCode.OK, response.status)
+        return json.decodeFromString(response.bodyAsText())
+    }
+
     private fun withServer(block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
         application {
             module(

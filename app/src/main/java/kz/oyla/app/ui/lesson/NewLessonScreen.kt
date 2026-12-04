@@ -63,11 +63,13 @@ import kz.oyla.app.data.remote.dto.DeviceLessonResponse
 import kz.oyla.app.data.remote.dto.DeviceLessonTemplate
 import kz.oyla.app.data.remote.dto.DeviceGame
 import kz.oyla.app.data.remote.dto.ChildLastLesson
+import kz.oyla.app.data.remote.dto.GoalPlan
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Close
@@ -174,6 +176,10 @@ fun NewLessonScreen(
                 if (state.tab == LessonTab.BUILD) {
                     BuilderPane(state, viewModel, Modifier.weight(1f))
                 } else {
+                    state.goalPlan?.let { plan ->
+                        GoalsBanner(state.child?.firstName.orEmpty(), plan, tasks = state.goalItems.sumOf { it.count },
+                            canBuild = state.builderAvailable && state.goalItems.isNotEmpty(), onBuild = viewModel::buildForGoals)
+                    }
                     val last = state.childId?.let(state.lastLessons::get)
                     if (last != null) LastLessonBanner(state.child?.firstName.orEmpty(), last,
                         canRepeat = last.lessonTemplateId != null && state.templates.any { it.id == last.lessonTemplateId },
@@ -208,7 +214,7 @@ fun NewLessonScreen(
                 state.childDeviceId == null -> "Включите детский планшет — он появится сам"
                 else -> null
             }
-            val lessonName = if (building) state.queueBase?.let { "$it — изменённое" } ?: "Своё занятие" else state.template?.name
+            val lessonName = if (building) state.builtLessonName else state.template?.name
             Column(Modifier.weight(1f)) {
                 Text(
                     listOfNotNull(state.child?.let { "${it.firstName} ${it.lastName.orEmpty()}".trim() }, lessonName).joinToString(" · ").ifBlank { "Занятие ещё не выбрано" },
@@ -242,7 +248,8 @@ fun NewLessonScreen(
             }
         }
         if (saveDialog) SaveTemplateDialog(
-            suggested = state.queueBase?.let { "$it — вариант" } ?: state.child?.let { "Занятие для ${it.firstName}" } ?: "Своё занятие",
+            suggested = state.queueName?.let { name -> state.child?.let { "$name · ${it.firstName}" } ?: name }
+                ?: state.queueBase?.let { "$it — вариант" } ?: state.child?.let { "Занятие для ${it.firstName}" } ?: "Своё занятие",
             onDismiss = { saveDialog = false },
             onSave = { name -> saveDialog = false; viewModel.saveQueueAsTemplate(name) }
         )
@@ -296,6 +303,49 @@ private fun LastLessonBanner(childName: String, last: ChildLastLesson, canRepeat
             "Повторить с новыми вариантами", color = OylaBlue, fontSize = 14.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color.White).clickable(onClick = onRepeat).padding(horizontal = 14.dp, vertical = 10.dp)
         )
+    }
+}
+
+private val GoalBack = Color(0xFFFFF4DF)
+private val GoalLine = Color(0xFFF5D9A6)
+private val GoalInk = Color(0xFF8A5A08)
+
+/**
+ * The child's goals from the skill map, set on the web. One tap fills the builder with exercises
+ * that train them; a goal nothing trains yet is shown faded, so the specialist knows why it is missing.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GoalsBanner(childName: String, plan: GoalPlan, tasks: Int, canBuild: Boolean, onBuild: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(GoalBack).border(1.dp, GoalLine, RoundedCornerShape(18.dp))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Icon(Icons.Outlined.Flag, null, tint = GoalInk)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Цели${childName.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()}", color = OylaNavy, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                plan.goals.forEach { goal ->
+                    val trained = goal.exerciseIds.isNotEmpty()
+                    Text(
+                        "${goal.code} ${goal.title}", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                        color = if (trained) GoalInk else OylaTextMuted,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (trained) Color.White else Color.Transparent)
+                            .border(1.dp, if (trained) GoalLine else Line, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            val missing = plan.goals.filter { it.exerciseIds.isEmpty() }
+            if (missing.isNotEmpty()) Text("Нет упражнений для: ${missing.joinToString { it.code }}", color = OylaTextMuted, fontSize = 12.sp)
+        }
+        if (canBuild) Column(
+            Modifier.clip(RoundedCornerShape(14.dp)).background(GoalInk).clickable(onClick = onBuild).padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("Собрать под цели", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("$tasks ${tasksWord(tasks)}", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+        }
     }
 }
 
@@ -367,6 +417,7 @@ private fun BuilderPane(state: ManagedLessonLaunchState, viewModel: ManagedLesso
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = viewModel::clearQueue).padding(6.dp))
             }
             state.queueBase?.let { Text("на основе «$it»", color = OylaTextMuted, fontSize = 12.sp) }
+            state.queueName?.let { Text("подобрано под цели ребёнка — можно менять", color = GoalInk, fontSize = 12.sp) }
             if (state.queue.isEmpty()) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     Text("Тапните игру слева — она встанет сюда.\nПовторы задаются счётчиком ×.", color = OylaTextMuted, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)

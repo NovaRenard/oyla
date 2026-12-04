@@ -81,3 +81,8 @@ import kz.oyla.server.model.SkillLevel
     /** Practice counts cover lessons since this moment. */
     val practiceSince: String
 )
+
+/** One active goal in a goal-based lesson plan; [exerciseIds] lists every exercise that trains it. */
+@Serializable data class GoalPlanGoalDto(val skillId: String, val code: String, val title: String, val category: SkillCategory, val level: SkillLevel? = null, val exerciseIds: List<String>)
+/** Ready-to-run lesson items for the specialist tablet, in the same shape a lesson built by hand uses. */
+@Serializable data class GoalPlanDto(val childId: String, val goals: List<GoalPlanGoalDto>, val items: List<LessonPlanItemInput>, val name: String)
