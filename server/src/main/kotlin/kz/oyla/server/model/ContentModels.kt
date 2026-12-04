@@ -8,7 +8,8 @@ import kotlinx.serialization.Serializable
 @Serializable enum class ContentOwnership { SYSTEM, CENTER }
 @Serializable enum class ActivityType {
     SINGLE_CHOICE, WHITEBOARD, ODD_ONE, REMEMBER, MEMORY, SORT, WORD_BUILD, MAZE, POP, SYLLABLES, SHADOW, COUNT,
-    MATH, PAIRS, PARTS, TYPE_WORD, PHONETICS, LABEL_SCENE, BASKET, CATEGORY_HOUSE, MISSING, PARKING, ARROWS
+    MATH, PAIRS, PARTS, TYPE_WORD, PHONETICS, LABEL_SCENE, BASKET, CATEGORY_HOUSE, MISSING, PARKING, ARROWS,
+    HEIGHTS, CLOCK, SEQUENCE, DIRECTIONS, GRID_MATH
 }
 @Serializable enum class ContentStatus { ACTIVE, ARCHIVED }
 @Serializable enum class MediaType { IMAGE, AUDIO }
@@ -65,9 +66,9 @@ data class GameExerciseConfig(
     val generate: Boolean = false,
     /** 1..3 generator difficulty, 1 when null. */
     val level: Int? = null,
-    /** MATH: "+", "-", "×"; content may also say "±" (mixed). Sessions always carry a concrete operator. */
+    /** MATH: "+", "-", "×"; GRID_MATH: "+", "-"; content may also say "±" (mixed). Sessions always carry a concrete operator. */
     val mathOp: String? = null,
-    /** MATH: example operands; PAIRS: how many cups (A) and plates (B). */
+    /** MATH: example operands; PAIRS: how many cups (A) and plates (B); CLOCK: hour 1..12 (A) and minutes 0..55 (B). */
     val operandA: Int? = null,
     val operandB: Int? = null,
     /** TYPE_WORD, PHONETICS: the word in upper case. */
@@ -80,7 +81,7 @@ data class GameExerciseConfig(
     val requirements: List<BasketNeed> = emptyList(),
     /** BASKET: "basket" or "bottle". */
     val container: String? = null,
-    /** ARROWS: side of the square board. */
+    /** ARROWS, GRID_MATH: side of the square board. */
     val gridSize: Int? = null,
     /** ARROWS: start cell index (row * gridSize + col). */
     val startCell: Int? = null,
@@ -105,11 +106,12 @@ data class BasketNeed(val imageAssetKey: String, val label: String, val count: I
 
 /** Activity types the child answers through the attempts API. */
 val ActivityType.isChoiceLike: Boolean get() = this == ActivityType.SINGLE_CHOICE || this == ActivityType.ODD_ONE || this == ActivityType.REMEMBER || this == ActivityType.COUNT ||
-    this == ActivityType.MATH || this == ActivityType.PAIRS || this == ActivityType.PARTS
+    this == ActivityType.MATH || this == ActivityType.PAIRS || this == ActivityType.PARTS || this == ActivityType.CLOCK
 /** Types that exist only as generated content: centres must create them with generate = true. */
 val ActivityType.isGeneratedOnly: Boolean get() = this in GeneratedOnlyTypes
 private val GeneratedOnlyTypes = setOf(ActivityType.MATH, ActivityType.PAIRS, ActivityType.PARTS, ActivityType.TYPE_WORD, ActivityType.PHONETICS,
-    ActivityType.LABEL_SCENE, ActivityType.BASKET, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING, ActivityType.PARKING, ActivityType.ARROWS)
+    ActivityType.LABEL_SCENE, ActivityType.BASKET, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING, ActivityType.PARKING, ActivityType.ARROWS,
+    ActivityType.HEIGHTS, ActivityType.CLOCK, ActivityType.SEQUENCE, ActivityType.DIRECTIONS, ActivityType.GRID_MATH)
 val ActivityType.isGame: Boolean get() = this != ActivityType.SINGLE_CHOICE && this != ActivityType.WHITEBOARD
 
 data class MediaAssetRecord(
@@ -203,9 +205,9 @@ data class ExerciseSnapshotOption(
     val position: Int,
     val groupKey: String? = null,
     val sequenceIndex: Int? = null,
-    /** POP, CATEGORY_HOUSE, MISSING: a balloon to pop / an item of the category / a missing item; null otherwise. */
+    /** POP, CATEGORY_HOUSE, MISSING, GRID_MATH: a balloon to pop / an item of the category / a missing item / an answer cell to paint; null otherwise. */
     val isTarget: Boolean? = null,
-    /** LABEL_SCENE, MISSING, ARROWS: cell of the scene or board. */
+    /** LABEL_SCENE, MISSING, ARROWS, GRID_MATH: cell of the scene or board. */
     val cellIndex: Int? = null
 )
 

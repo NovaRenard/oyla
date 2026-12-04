@@ -48,11 +48,13 @@ class ExerciseService(
         const val MazeOffPath = "off_path"
         /** ARROWS: the mascot crashed into a stone, left the board or looped. */
         const val ArrowsCrash = "CRASH"
-        /** Types whose moves carry a second value (card, group, slot, colour, object, spot colour). */
-        private val SecondaryTypes = setOf(ActivityType.MEMORY, ActivityType.SORT, ActivityType.SHADOW, ActivityType.PHONETICS, ActivityType.LABEL_SCENE, ActivityType.PARKING)
+        /** Types whose moves carry a second value (card, group, slot, colour, object, spot colour, question, cell, arrow). */
+        private val SecondaryTypes = setOf(ActivityType.MEMORY, ActivityType.SORT, ActivityType.SHADOW, ActivityType.PHONETICS, ActivityType.LABEL_SCENE, ActivityType.PARKING,
+            ActivityType.HEIGHTS, ActivityType.SEQUENCE, ActivityType.DIRECTIONS)
         /** Types that expose [kz.oyla.server.model.ExerciseSnapshotOption.isTarget] to both tablets. */
-        private val TargetTypes = setOf(ActivityType.POP, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING)
+        private val TargetTypes = setOf(ActivityType.POP, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING, ActivityType.GRID_MATH)
         private val PhoneticColors = mapOf("V" to "красный", "C" to "синий", "H" to "синий", "S" to "зелёный")
+        private val HeightQuestions = mapOf(GameGenerator.Lowest to "Самый низкий", GameGenerator.Highest to "Самый высокий")
         private val TapCountPattern = Regex("[0-9]{1,2}")
     }
 
@@ -266,6 +268,32 @@ class ExerciseService(
                 val candy = options.firstOrNull { it.id == selectedOptionId } ?: throw foreignOption()
                 candy.id == options.sortedBy { it.position }.firstOrNull { it.id !in solved }?.id
             }
+            ActivityType.HEIGHTS -> {
+                val child = options.firstOrNull { it.id == selectedOptionId } ?: throw foreignOption()
+                if (secondary == null || secondary !in checkNotNull(record.snapshot).gameConfig?.groupLabels.orEmpty()) throw ApiException.badRequest("Нужно указать вопрос: самый низкий или самый высокий")
+                if (previous.any { it.isCorrect && it.secondaryValue == secondary }) throw ApiException.conflict("На этот вопрос уже ответили")
+                val heights = options.mapNotNull { it.sequenceIndex }
+                child.sequenceIndex == if (secondary == GameGenerator.Lowest) heights.minOrNull() else heights.maxOrNull()
+            }
+            ActivityType.SEQUENCE -> {
+                val event = options.firstOrNull { it.id == selectedOptionId } ?: throw foreignOption()
+                val slot = secondary?.takeIf { it.matches(TapCountPattern) }?.toInt()?.takeIf { it in 1..options.size }
+                    ?: throw ApiException.badRequest("Нужно указать ячейку от 1 до ${options.size}")
+                if (event.id in solved) throw ApiException.conflict("Карточка уже на месте")
+                event.position == slot
+            }
+            ActivityType.DIRECTIONS -> {
+                val car = options.firstOrNull { it.id == selectedOptionId } ?: throw foreignOption()
+                if (secondary == null || secondary !in checkNotNull(record.snapshot).gameConfig?.groupLabels.orEmpty()) throw ApiException.badRequest("Нужно указать стрелку")
+                if (car.id in solved) throw ApiException.conflict("Машина уже соединена со стрелкой")
+                car.groupKey == secondary
+            }
+            ActivityType.GRID_MATH -> {
+                val cell = options.firstOrNull { it.id == selectedOptionId } ?: throw foreignOption()
+                if (cell.groupKey != GameGenerator.GridResult) throw ApiException.badRequest("Закрашивать можно только клетки ответа")
+                if (cell.id in solved) throw ApiException.conflict("Клетка уже закрашена")
+                cell.isTarget == true
+            }
             else -> throw ApiException.conflict("Это упражнение завершается специалистом")
         }
     }
@@ -282,7 +310,15 @@ class ExerciseService(
             ActivityType.POP -> correct.distinct().let { GameProgress(it.size, options.count { option -> option.isTarget == true }, it) }
             ActivityType.WORD_BUILD -> GameProgress(correct.size, options.count { it.sequenceIndex != null }, correct)
             ActivityType.TYPE_WORD -> GameProgress(correct.size, record.snapshot?.gameConfig?.word.orEmpty().length, correct)
-            ActivityType.PHONETICS, ActivityType.LABEL_SCENE, ActivityType.PARKING, ActivityType.ARROWS -> correct.distinct().let { GameProgress(it.size, options.size, it) }
+            ActivityType.PHONETICS, ActivityType.LABEL_SCENE, ActivityType.PARKING, ActivityType.ARROWS, ActivityType.SEQUENCE, ActivityType.DIRECTIONS ->
+                correct.distinct().let { GameProgress(it.size, options.size, it) }
+            ActivityType.HEIGHTS -> {
+                // A question counts once; the solved children are the ones named correctly.
+                val questions = record.snapshot?.gameConfig?.groupLabels.orEmpty()
+                val answered = attempts.filter { it.isCorrect }.mapNotNull { it.secondaryValue }.distinct().filter { it in questions }
+                GameProgress(answered.size, questions.size, correct.distinct())
+            }
+            ActivityType.GRID_MATH -> correct.distinct().let { GameProgress(it.size, options.count { option -> option.groupKey == GameGenerator.GridResult && option.isTarget == true }, it) }
             ActivityType.CATEGORY_HOUSE, ActivityType.MISSING -> correct.distinct().let { GameProgress(it.size, options.count { option -> option.isTarget == true }, it) }
             ActivityType.BASKET -> correct.distinct().let { GameProgress(it.size, record.snapshot?.gameConfig?.requirements.orEmpty().sumOf { need -> need.count }, it) }
             else -> GameProgress(if (correct.isEmpty()) 0 else 1, 1, emptyList())
@@ -525,7 +561,8 @@ class ExerciseService(
 
     private suspend fun dtoFor(record: SessionExerciseRecord, definition: ExerciseRecord): ExerciseDto = record.snapshot?.let { snapshot ->
         ExerciseDto(snapshot.sourceExerciseId, snapshot.instructionText, snapshot.localAudioAssetKey,
-            snapshot.options.sortedBy { it.position }.map { option ->
+            // SEQUENCE cards keep their shuffled display order: their position is the correct place.
+            (if (snapshot.activityType == ActivityType.SEQUENCE) snapshot.options else snapshot.options.sortedBy { it.position }).map { option ->
                 ExerciseOptionDto(option.id, option.label.orEmpty(), option.localImageAssetKey.orEmpty(), option.position, option.imageUrl, option.groupKey, option.sequenceIndex,
                     isTarget = if (snapshot.activityType in TargetTypes) option.isTarget == true else null, cellIndex = option.cellIndex)
             },
@@ -582,6 +619,20 @@ class ExerciseService(
                 "$car → ${attempt.secondaryValue?.let { GameGenerator.spotAdjective(it) }.orEmpty()} место"
             }
             ActivityType.ARROWS -> if (optionId == ArrowsCrash) "Врезался" else snapshot?.options?.firstOrNull { it.id == optionId }?.label ?: optionId
+            ActivityType.HEIGHTS -> {
+                val child = snapshot?.options?.firstOrNull { it.id == optionId }?.label ?: optionId
+                "${HeightQuestions[attempt.secondaryValue] ?: attempt.secondaryValue.orEmpty()} → $child"
+            }
+            ActivityType.SEQUENCE -> "${snapshot?.options?.firstOrNull { it.id == optionId }?.label ?: optionId} → ${attempt.secondaryValue.orEmpty()}"
+            ActivityType.DIRECTIONS -> {
+                val car = snapshot?.options?.firstOrNull { it.id == optionId }?.label?.let { GameGenerator.carName(it) } ?: optionId
+                "$car → ${GameGenerator.DirectionArrows[attempt.secondaryValue] ?: attempt.secondaryValue.orEmpty()}"
+            }
+            ActivityType.GRID_MATH -> {
+                val cell = snapshot?.options?.firstOrNull { it.id == optionId }?.cellIndex
+                val size = snapshot?.gameConfig?.gridSize
+                if (cell == null || size == null || size <= 0) optionId else "Клетка ${cell / size + 1}-${cell % size + 1}"
+            }
             ActivityType.MEMORY, ActivityType.WORD_BUILD, ActivityType.POP, ActivityType.TYPE_WORD, ActivityType.BASKET, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING ->
                 snapshot?.options?.firstOrNull { it.id == optionId }?.label ?: optionId
             else -> definitionFor(record).options.firstOrNull { it.id == optionId }?.label ?: optionId

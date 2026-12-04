@@ -29,9 +29,14 @@ class SkillCatalogTest {
     }
 
     @Test fun `every game type has default skills that the migration seeds`() {
+        // Types added after V17 seed their skill rows in their own migration.
+        val v18 = requireNotNull(javaClass.classLoader.getResource("db/migration/V18__time_order_direction_games.sql")).readText()
+        val laterTypes = setOf(ActivityType.HEIGHTS, ActivityType.CLOCK, ActivityType.SEQUENCE, ActivityType.DIRECTIONS, ActivityType.GRID_MATH)
         assertEquals(ActivityType.entries.toSet(), SystemSkillCatalog.skillsByActivityType.keys)
         SystemSkillCatalog.skillsByActivityType.forEach { (type, skills) ->
-            skills.forEach { assertTrue("$type → ${it.code}", migration.contains("('$type', '${it.id}'::uuid)")) }
+            val source = if (type in laterTypes) v18 else migration
+            skills.forEach { assertTrue("$type → ${it.code}", source.contains("('$type', '${it.id}'::uuid)")) }
+            assertEquals("$type seeds exactly its catalogue skills", skills.size, Regex("""\('$type', '[0-9a-f-]{36}'::uuid\)""").findAll(source).count())
         }
     }
 }

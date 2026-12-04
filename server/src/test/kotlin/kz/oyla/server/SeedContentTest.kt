@@ -16,6 +16,7 @@ import kz.oyla.server.model.ContentStatus
 import kz.oyla.server.model.DeviceRole
 import kz.oyla.server.model.ExerciseSnapshot
 import kz.oyla.server.model.ExerciseStatus
+import kz.oyla.server.model.GameExerciseConfig
 import kz.oyla.server.model.MembershipRole
 import kz.oyla.server.model.MembershipStatus
 import kz.oyla.server.model.SessionStatus
@@ -58,7 +59,7 @@ class SeedContentTest {
 
     @Test fun `every SYSTEM exercise passes the type-specific validation rules`() = runBlocking {
         val system = systemExercises()
-        assertEquals(94, system.size) // V8 5 + V11 6 + V12 4 + V13 44 + V14 35
+        assertEquals(109, system.size) // V8 5 + V11 6 + V12 4 + V13 44 + V14 35 + V18 15
         system.forEach { exercise ->
             val error = runCatching { service.validateDefinition(exercise.activityType, exercise.options, exercise.whiteboardConfig, exercise.gameConfig) }.exceptionOrNull()
             assertNull("${exercise.id} «${exercise.title}» is invalid: ${(error as? ApiException)?.clientMessage}", error)
@@ -148,7 +149,7 @@ class SeedContentTest {
 
     @Test fun `SYSTEM templates reference existing ACTIVE exercises and snapshot`() = runBlocking {
         val templates = repository.listTemplates(center, LessonTemplateFilter()).filter { it.ownership == ContentOwnership.SYSTEM }
-        assertTrue(templates.size >= 9)
+        assertTrue(templates.size >= 10)
         templates.forEach { template ->
             assertEquals(ContentStatus.ACTIVE, template.status)
             assertEquals(template.items.indices.map { it + 1 }, template.items.map { it.position })
@@ -209,15 +210,45 @@ class SeedContentTest {
         }
     }
 
+    // ---------- V18 time, order, directions, cells ----------
+
+    @Test fun `V18 seeds three levels of every new game and the template 910`() = runBlocking {
+        val v18 = systemExercises().filter { it.activityType.name in V18TypeNames }
+        val ids = listOf(1001, 1011, 1021, 1031, 1041).flatMap { first -> (first..first + 2).map { id(it) } }
+        assertEquals(ids.toSet(), v18.map { it.id }.toSet())
+        V18TypeNames.forEach { type ->
+            assertEquals(type, listOf(1, 2, 3), v18.filter { it.activityType.name == type }.sortedBy { it.id }.map { it.gameConfig?.level })
+        }
+        v18.forEach { exercise ->
+            val config = checkNotNull(exercise.gameConfig)
+            assertTrue(exercise.title, config.generate); assertTrue(exercise.options.isEmpty()); assertTrue(exercise.instructionText.length <= 80)
+            assertEquals(exercise.title, if (exercise.activityType == ActivityType.GRID_MATH) config.copy(mathOp = null) else config, GameExerciseConfig(generate = true, level = config.level))
+        }
+        assertEquals(listOf("+", "±", "±"), (1041..1043).map { repository.findExercise(id(it))?.gameConfig?.mathOp })
+        assertEquals("Кто выше? (1)", repository.findExercise(id(1001))?.title)
+        assertEquals("Который час? Целые часы", repository.findExercise(id(1011))?.title)
+        assertEquals("Сложи узоры", repository.findExercise(id(1041))?.title)
+
+        val template = checkNotNull(repository.findTemplate(id(910)))
+        assertEquals("Время, порядок, направления", template.name)
+        assertEquals(listOf(1001, 1011, 1021, 1031, 1041, 1002, 1012, 1022, 1032, 1042, 1003, 1013, 1023, 1033, 1043).map { id(it) }, template.items.map { it.exerciseId })
+        assertEquals((1101..1115).map { id(it) }, template.items.map { it.id })
+        val snapshot = service.snapshotTemplate(center, template.id).exercises
+        assertEquals(15, snapshot.size); assertTrue(snapshot.all { it.gameConfig?.generate == true && it.options.isNotEmpty() })
+        // CLOCK is the only choice-like game here.
+        assertEquals(List(3) { ActivityType.CLOCK }, snapshot.filter { it.correctOptionId != null }.map { it.activityType })
+    }
+
     @Test fun `every generated SYSTEM exercise generates valid variants with APK pictures only`() = runBlocking {
         val generated = systemExercises().filter { it.gameConfig?.generate == true }
-        assertEquals(69, generated.size)
+        assertEquals(84, generated.size)
         generated.forEach { exercise ->
             repeat(25) { seed ->
                 val variant = GameGenerator.generate(exercise.activityType, exercise.gameConfig!!, Random(seed))
                 val keys = variant.options.mapNotNull { it.localImageAssetKey } + listOfNotNull(variant.gameConfig.imageAssetKey) + variant.gameConfig.requirements.map { it.imageAssetKey }
-                keys.forEach { assertTrue("${exercise.title}: $it is not shipped in the APK", it in ApkPictureKeys || it == GameGenerator.CandyKey) }
-                if (exercise.activityType == ActivityType.COUNT || exercise.activityType == ActivityType.ODD_ONE || exercise.activityType == ActivityType.REMEMBER || exercise.activityType.name in NewTypeNames.take(3))
+                keys.forEach { assertTrue("${exercise.title}: $it is not shipped in the APK", it in ApkPictureKeys || it == GameGenerator.CandyKey || it in DayEventKeys) }
+                if (exercise.activityType == ActivityType.COUNT || exercise.activityType == ActivityType.ODD_ONE || exercise.activityType == ActivityType.REMEMBER ||
+                    exercise.activityType == ActivityType.CLOCK || exercise.activityType.name in NewTypeNames.take(3))
                     assertEquals(exercise.title, 1, variant.options.count { it.id == variant.correctOptionId })
             }
         }
@@ -304,7 +335,10 @@ class SeedContentTest {
 
     private companion object {
         val NewTypeNames = listOf("MATH", "PAIRS", "PARTS", "TYPE_WORD", "PHONETICS", "LABEL_SCENE", "BASKET", "CATEGORY_HOUSE", "MISSING", "PARKING", "ARROWS")
-        val SoundByAudio = mapOf("exercise_sound_r" to "р", "exercise_sound_l" to "л", "exercise_sound_s" to "с", "exercise_sound_sh" to "ш")
+        val V18TypeNames = listOf("HEIGHTS", "CLOCK", "SEQUENCE", "DIRECTIONS", "GRID_MATH")
+        /** SEQUENCE cards: new vector drawables of the Android app (docs/game-generation-contract.md, section 5). */
+        val DayEventKeys = listOf("wake", "wash", "breakfast", "walk", "lunch", "play", "dinner", "sleep").map { "exercise_day_$it" }.toSet()
+        val SoundByAudio =mapOf("exercise_sound_r" to "р", "exercise_sound_l" to "л", "exercise_sound_s" to "с", "exercise_sound_sh" to "ш")
         val ApkPictureKeys = listOf(
             "fish", "apple", "ball", "duck", "lamp", "dog", "elephant", "pear", "banana", "car", "boat", "cat", "fox", "house", "rocket", "sun", "moon", "tree",
             "flower", "rose", "bus", "plane", "cow", "frog", "bear", "rabbit", "mouse", "owl", "crayfish", "carrot", "tomato", "grapes", "cheese", "onion", "cake",

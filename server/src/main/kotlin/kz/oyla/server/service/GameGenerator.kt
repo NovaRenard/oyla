@@ -37,9 +37,47 @@ object GameGenerator {
     val Supported: Set<ActivityType> = setOf(
         ActivityType.ODD_ONE, ActivityType.COUNT, ActivityType.MEMORY, ActivityType.SHADOW, ActivityType.REMEMBER, ActivityType.SYLLABLES,
         ActivityType.WORD_BUILD, ActivityType.POP, ActivityType.SORT, ActivityType.MATH, ActivityType.PAIRS, ActivityType.PARTS, ActivityType.TYPE_WORD,
-        ActivityType.PHONETICS, ActivityType.LABEL_SCENE, ActivityType.BASKET, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING, ActivityType.PARKING, ActivityType.ARROWS
+        ActivityType.PHONETICS, ActivityType.LABEL_SCENE, ActivityType.BASKET, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING, ActivityType.PARKING, ActivityType.ARROWS,
+        ActivityType.HEIGHTS, ActivityType.CLOCK, ActivityType.SEQUENCE, ActivityType.DIRECTIONS, ActivityType.GRID_MATH
     )
     val MathOps = setOf("+", "-", "×", "±")
+    val GridMathOps = setOf("+", "-", "±")
+
+    /** HEIGHTS: the two questions, asked in this order. */
+    const val Lowest = "LOW"
+    const val Highest = "HIGH"
+    /** HEIGHTS: the height scale of the board; children are 2..8 marks tall. */
+    val HeightRange = 2..8
+    val HeightLooks = listOf("BOY", "GIRL")
+
+    /** GRID_MATH option groups: the two pattern fields and the answer field. */
+    const val GridA = "A"
+    const val GridB = "B"
+    const val GridResult = "R"
+
+    /** DIRECTIONS: N is up, clockwise. */
+    val Directions = listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+    val DirectionArrows = mapOf("N" to "↑", "NE" to "↗", "E" to "→", "SE" to "↘", "S" to "↓", "SW" to "↙", "W" to "←", "NW" to "↖")
+    val DirectionColors = listOf("RED", "BLUE", "GREEN", "YELLOW", "ORANGE", "PURPLE", "PINK", "TEAL", "LIME")
+
+    /** SEQUENCE: a card of the daily routine; [time] is "HH:MM". */
+    data class DayEvent(val key: String, val label: String, val time: String) {
+        /** 0 morning (before 10:00), 1 day (before 17:00), 2 evening (before 20:00), 3 night. */
+        val partOfDay: Int get() = when { time < "10:00" -> 0; time < "17:00" -> 1; time < "20:00" -> 2; else -> 3 }
+    }
+    val DayEvents: List<DayEvent> = listOf(
+        DayEvent("exercise_day_wake", "Проснулся", "07:00"),
+        DayEvent("exercise_day_wash", "Умылся", "07:15"),
+        DayEvent("exercise_day_breakfast", "Завтрак", "08:00"),
+        DayEvent("exercise_day_walk", "Прогулка", "11:00"),
+        DayEvent("exercise_day_lunch", "Обед", "13:00"),
+        DayEvent("exercise_day_play", "Игры", "16:00"),
+        DayEvent("exercise_day_dinner", "Ужин", "19:00"),
+        DayEvent("exercise_day_sleep", "Лёг спать", "21:00")
+    )
+
+    /** CLOCK option label: hours and minutes with two digits, "07:15". */
+    fun clockLabel(hour: Int, minute: Int): String = "%02d:%02d".format(hour, minute)
 
     fun supports(type: ActivityType): Boolean = type in Supported
 
@@ -68,6 +106,11 @@ object GameGenerator {
             ActivityType.MISSING -> context.missing()
             ActivityType.PARKING -> context.parking()
             ActivityType.ARROWS -> context.arrows()
+            ActivityType.HEIGHTS -> context.heights()
+            ActivityType.CLOCK -> context.clock()
+            ActivityType.SEQUENCE -> context.sequence()
+            ActivityType.DIRECTIONS -> context.directions()
+            ActivityType.GRID_MATH -> context.gridMath()
             else -> throw GenerationException("Для этого вида упражнения генерация недоступна")
         }
     }
@@ -120,11 +163,14 @@ object GameGenerator {
     private val PopSounds = listOf("Р", "Л", "С", "Ш", "М", "К")
     private val ColorAdjectives = mapOf(
         "RED" to ("красная" to "красное"), "BLUE" to ("синяя" to "синее"), "YELLOW" to ("жёлтая" to "жёлтое"), "GREEN" to ("зелёная" to "зелёное"),
-        "ORANGE" to ("оранжевая" to "оранжевое"), "PURPLE" to ("фиолетовая" to "фиолетовое"), "PINK" to ("розовая" to "розовое")
+        "ORANGE" to ("оранжевая" to "оранжевое"), "PURPLE" to ("фиолетовая" to "фиолетовое"), "PINK" to ("розовая" to "розовое"),
+        "TEAL" to ("бирюзовая" to "бирюзовое"), "LIME" to ("салатовая" to "салатовое")
     )
     /** PARKING spot colour in the neuter form, «красное». */
     fun spotAdjective(color: String): String = ColorAdjectives[color]?.second ?: color
     fun carLabel(color: String): String = "${ColorAdjectives[color]?.first ?: color} машинка"
+    /** DIRECTIONS car by its colour key, «Красная». */
+    fun carName(color: String): String = (ColorAdjectives[color]?.first ?: color).replaceFirstChar { it.uppercaseChar() }
 
     private data class Shape(val key: String, val shape: String, val color: String, val label: String)
     private val Shapes: List<Shape> = run {
@@ -139,7 +185,9 @@ object GameGenerator {
     /** Draft option before ids and positions are assigned. */
     private data class Draft(
         val label: String? = null, val key: String? = null, val groupKey: String? = null, val sequenceIndex: Int? = null,
-        val isTarget: Boolean? = null, val cellIndex: Int? = null, val correct: Boolean = false
+        val isTarget: Boolean? = null, val cellIndex: Int? = null, val correct: Boolean = false,
+        /** SEQUENCE only: the correct place, which differs from the display order. */
+        val position: Int? = null
     )
 
     private class Context(val config: GameExerciseConfig, val level: Int, val random: Random) {
@@ -151,10 +199,10 @@ object GameGenerator {
             return UUID(msb, lsb).toString()
         }
 
-        /** Assigns fresh ids and positions 1..n in the given order. */
+        /** Assigns fresh ids and positions 1..n in the given order (unless a draft carries its own position). */
         fun finish(drafts: List<Draft>, gameConfig: GameExerciseConfig, choiceLike: Boolean = false): GeneratedExercise {
             val options = drafts.mapIndexed { index, draft ->
-                ExerciseSnapshotOption(uuid(), draft.label, null, null, draft.key, index + 1, draft.groupKey, draft.sequenceIndex, draft.isTarget, draft.cellIndex)
+                ExerciseSnapshotOption(uuid(), draft.label, null, null, draft.key, draft.position ?: (index + 1), draft.groupKey, draft.sequenceIndex, draft.isTarget, draft.cellIndex)
             }
             val correct = if (choiceLike) options[drafts.indexOfFirst { it.correct }].id else null
             return GeneratedExercise(options, correct, gameConfig)
@@ -477,6 +525,95 @@ object GameGenerator {
                 if (fixedStones.isNotEmpty()) throw GenerationException("Конфетам не хватает свободных клеток")
             }
             throw GenerationException("Не удалось расставить конфеты")
+        }
+
+        // ---------- time, order, directions, cells ----------
+
+        fun heights(): GeneratedExercise {
+            val count = when (level) { 1 -> 3; 2 -> random.nextInt(4, 6); else -> 6 }
+            val gap = if (level == 1) 2 else 1
+            repeat(1000) {
+                // A random subset in a random order: the order is the row of children from left to right.
+                val heights = HeightRange.shuffled(random).take(count)
+                if (heights.sorted().zipWithNext().all { (a, b) -> b - a >= gap }) {
+                    val drafts = heights.mapIndexed { index, height -> Draft(label = "${index + 1}-й", groupKey = HeightLooks.random(random), sequenceIndex = height) }
+                    return finish(drafts, config.copy(groupLabels = listOf(Lowest, Highest)))
+                }
+            }
+            throw GenerationException("Не удалось подобрать рост детей")
+        }
+
+        fun clock(): GeneratedExercise {
+            val hour = random.nextInt(1, 13)
+            val minute = when (level) { 1 -> 0; 2 -> listOf(0, 15, 30, 45).random(random); else -> random.nextInt(0, 12) * 5 }
+            fun wrap(h: Int) = (h - 1).mod(12) + 1
+            val answer = hour to minute
+            val wrong: List<Pair<Int, Int>> = when (level) {
+                1 -> (1..12).filter { it != hour }.shuffled(random).take(3).map { it to 0 }
+                2 -> {
+                    val near = listOf(wrap(hour + 1), wrap(hour - 1))
+                    (near + (1..12).filter { it != hour && it !in near }.random(random)).map { it to minute }
+                }
+                else -> {
+                    // The hands swapped: the hour hand where the minute hand is, and the other way round.
+                    val swapped = (if (minute == 0) 12 else minute / 5) to (hour % 12) * 5
+                    val near = listOf(wrap(hour + 1) to minute, wrap(hour - 1) to minute, hour to (minute + 15) % 60, hour to (minute + 45) % 60).shuffled(random)
+                    (listOf(swapped) + near).filter { it != answer }.distinct().take(3)
+                }
+            }
+            val drafts = (listOf(answer) + wrong).shuffled(random).map { (h, m) -> Draft(label = clockLabel(h, m), correct = (h to m) == answer) }
+            return finish(drafts, config.copy(operandA = hour, operandB = minute), choiceLike = true)
+        }
+
+        fun sequence(): GeneratedExercise {
+            val events = when (level) {
+                1 -> (0..3).shuffled(random).take(3).map { part -> DayEvents.filter { it.partOfDay == part }.random(random) }
+                2 -> DayEvents.shuffled(random).take(4)
+                else -> DayEvents.shuffled(random).take(5)
+            }
+            val correct = events.sortedBy { it.time }
+            var shown = events.shuffled(random)
+            while (shown == correct) shown = events.shuffled(random)
+            val drafts = shown.map { event -> Draft(label = event.label, key = event.key, groupKey = event.time, position = correct.indexOf(event) + 1) }
+            return finish(drafts, config)
+        }
+
+        fun directions(): GeneratedExercise {
+            val straight = listOf("N", "E", "S", "W")
+            val directions = when (level) {
+                1 -> straight
+                2 -> straight + listOf("NE", "SE", "SW", "NW").shuffled(random).take(2)
+                else -> Directions + Directions.random(random)
+            }
+            val colors = DirectionColors.shuffled(random).take(directions.size)
+            val arrows = directions.shuffled(random)
+            var cars = directions.shuffled(random)
+            repeat(20) { if (cars == arrows) cars = directions.shuffled(random) }
+            val drafts = cars.mapIndexed { index, direction -> Draft(label = colors[index], groupKey = direction) }
+            return finish(drafts, config.copy(groupLabels = arrows))
+        }
+
+        fun gridMath(): GeneratedExercise {
+            val requested = config.mathOp?.trim()?.ifEmpty { null } ?: if (level == 1) "+" else "±"
+            if (requested !in GridMathOps) throw GenerationException("Действие должно быть +, - или ±")
+            val op = if (requested == "±") listOf("+", "-").random(random) else requested
+            val size = if (level == 3) 4 else 3
+            val cellCount = size * size
+            val cells = (0 until cellCount).shuffled(random)
+            val aCount = when (level) { 1 -> random.nextInt(2, 4); 2 -> random.nextInt(3, 6); else -> random.nextInt(4, 8) }
+            val a = cells.take(aCount)
+            val b = if (op == "+") {
+                // A and B do not overlap, and at least one cell of the answer stays empty.
+                val bCount = when (level) { 1, 2 -> random.nextInt(2, 4); else -> random.nextInt(2, 5) }.coerceAtMost(cellCount - 1 - aCount)
+                cells.drop(aCount).take(bCount)
+            } else {
+                // B is a part of A, smaller than A, so the answer is never empty.
+                a.shuffled(random).take(random.nextInt(1, aCount))
+            }
+            val result = if (op == "+") (a + b).toSet() else a.toSet() - b.toSet()
+            val drafts = a.sorted().map { Draft(groupKey = GridA, cellIndex = it) } + b.sorted().map { Draft(groupKey = GridB, cellIndex = it) } +
+                (0 until cellCount).map { Draft(groupKey = GridResult, cellIndex = it, isTarget = it in result) }
+            return finish(drafts, config.copy(gridSize = size, mathOp = op))
         }
     }
 }

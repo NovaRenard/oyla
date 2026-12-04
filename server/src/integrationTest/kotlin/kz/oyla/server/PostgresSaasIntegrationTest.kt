@@ -340,7 +340,7 @@ class PostgresSaasIntegrationTest {
     @Test fun `V14 generated games are seeded and snapshot fresh variants from PostgreSQL`() = runBlocking {
         val content = DatabaseContentRepository(); val anyCenter = UUID.randomUUID()
         assertEquals(35, queryInt("SELECT COUNT(*) FROM content_exercises WHERE id::text BETWEEN '00000000-0000-0000-0000-000000000701' AND '00000000-0000-0000-0000-000000000799'"))
-        assertEquals(69, queryInt("SELECT COUNT(*) FROM content_exercises WHERE ownership = 'SYSTEM' AND game_config->>'generate' = 'true'"))
+        assertEquals(84, queryInt("SELECT COUNT(*) FROM content_exercises WHERE ownership = 'SYSTEM' AND game_config->>'generate' = 'true'")) // + V18 15
         assertEquals("Запомни и найди: фигуры", queryText("SELECT title FROM content_exercises WHERE id = '00000000-0000-0000-0000-000000000634'"))
         val arrows = checkNotNull(content.findExercise(UUID.fromString("00000000-0000-0000-0000-000000000793")))
         assertEquals(ActivityType.ARROWS, arrows.activityType); assertEquals(GameExerciseConfig(generate = true, level = 3), arrows.gameConfig)
@@ -359,6 +359,20 @@ class PostgresSaasIntegrationTest {
             blockedCells = listOf(3), diagonals = true, mathOp = "±", operandA = 1, operandB = 2, word = "КОТ", category = "fruit", categoryLabel = "Фрукты", gridSize = 5, startCell = 0, sound = "Р")
         content.insertExercise(ContentExerciseRecord(basketId, centerId, ContentOwnership.CENTER, ActivityType.BASKET, "Сок", "Положи", null, null, ContentStatus.ACTIVE, now, now, gameConfig = config))
         assertEquals(config, content.findExercise(basketId)?.gameConfig)
+    }
+
+    @Test fun `V18 time, order and direction games are seeded with skills and snapshot from PostgreSQL`() = runBlocking {
+        val content = DatabaseContentRepository(); val anyCenter = UUID.randomUUID()
+        assertEquals(15, queryInt("SELECT COUNT(*) FROM content_exercises WHERE activity_type IN ('HEIGHTS', 'CLOCK', 'SEQUENCE', 'DIRECTIONS', 'GRID_MATH') AND ownership = 'SYSTEM'"))
+        assertEquals(GameExerciseConfig(generate = true, level = 2, mathOp = "±"), content.findExercise(UUID.fromString("00000000-0000-0000-0000-000000001042"))?.gameConfig)
+        val skills = kz.oyla.server.repository.DatabaseSkillRepository()
+        listOf(1001 to ActivityType.HEIGHTS, 1011 to ActivityType.CLOCK, 1021 to ActivityType.SEQUENCE, 1031 to ActivityType.DIRECTIONS, 1041 to ActivityType.GRID_MATH).forEach { (n, type) ->
+            val id = UUID.fromString("00000000-0000-0000-0000-%012d".format(n))
+            assertEquals(kz.oyla.server.model.SystemSkillCatalog.skillsByActivityType.getValue(type).map { it.id }.toSet(), skills.exerciseSkills(listOf(id))[id].orEmpty().toSet())
+        }
+        val snapshot = ContentService(content, repository, LocalMediaStorage("build/integration-media"), clock)
+            .snapshotTemplate(anyCenter, UUID.fromString("00000000-0000-0000-0000-000000000910"))
+        assertEquals(15, snapshot.exercises.size); assertTrue(snapshot.exercises.all { it.gameConfig?.generate == true && it.options.isNotEmpty() })
     }
 
     @Test fun `whiteboard trace template round-trips through PostgreSQL and is constrained`() = runBlocking {

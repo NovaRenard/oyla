@@ -276,6 +276,177 @@ class GeneratedGamesTest {
             ActivityType.BASKET, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING, ActivityType.PARKING, ActivityType.ARROWS), summary.exercises.map { it.activityType })
     }
 
+    // ---------- time, order, directions, cells (V18) ----------
+
+    @Test fun `CLOCK is judged like a single choice`() = runBlocking {
+        val fixture = Fixture(); fixture.load(1012); fixture.startCurrent()
+        val snapshot = fixture.snapshot(); val dto = checkNotNull(fixture.state(DeviceRole.CHILD).exercise)
+        assertEquals("CLOCK", dto.activityType)
+        val config = checkNotNull(dto.gameConfig)
+        assertEquals("%02d:%02d".format(config.operandA, config.operandB), fixture.correctLabel())
+        assertTrue(config.operandB in setOf(0, 15, 30, 45))
+        assertNull(fixture.state(DeviceRole.CHILD).correctOptionId)
+        assertEquals(snapshot.correctOptionId, fixture.state(DeviceRole.SPECIALIST).correctOptionId)
+        val wrongOption = snapshot.options.first { it.id != snapshot.correctOptionId }
+        val wrong = fixture.answer(wrongOption.id)
+        assertFalse(wrong.isCorrect); assertEquals(wrongOption.label, wrong.selectedOptionLabel); assertEquals(0, wrong.progressDone); assertEquals(1, wrong.progressTotal)
+        val right = fixture.answer(checkNotNull(snapshot.correctOptionId))
+        assertTrue(right.isCorrect); assertEquals(ExerciseStatus.COMPLETED, right.exerciseStatus); assertEquals(fixture.correctLabel(), right.selectedOptionLabel)
+    }
+
+    @Test fun `HEIGHTS asks for the lowest and the highest child`() = runBlocking {
+        val fixture = Fixture(); fixture.load(1003); fixture.startCurrent()
+        val children = fixture.snapshot().options
+        assertEquals(6, children.size); assertEquals(listOf("LOW", "HIGH"), fixture.state(DeviceRole.CHILD).exercise?.gameConfig?.groupLabels)
+        val dto = checkNotNull(fixture.state(DeviceRole.CHILD).exercise)
+        assertEquals(children.map { it.sequenceIndex }, dto.options.map { it.sequenceIndex }); assertTrue(dto.options.all { it.groupKey in setOf("BOY", "GIRL") })
+        val lowest = children.minBy { it.sequenceIndex!! }; val highest = children.maxBy { it.sequenceIndex!! }
+        val wrong = fixture.answer(highest.id, "LOW")
+        assertFalse(wrong.isCorrect); assertEquals("Самый низкий → ${highest.label}", wrong.selectedOptionLabel); assertEquals("LOW", wrong.secondaryValue)
+        assertEquals(0, wrong.progressDone); assertEquals(2, wrong.progressTotal)
+        assertApiError(400) { fixture.answer(lowest.id, "MIDDLE") }
+        assertApiError(400) { fixture.answer(lowest.id) }
+        assertApiError(400) { fixture.answer("foreign", "LOW") }
+        val low = fixture.answer(lowest.id, "LOW")
+        assertTrue(low.isCorrect); assertEquals(1, low.progressDone); assertEquals(ExerciseStatus.RUNNING, low.exerciseStatus)
+        assertApiError(409) { fixture.answer(lowest.id, "LOW") }
+        assertFalse(fixture.answer(lowest.id, "HIGH").isCorrect)
+        val high = fixture.answer(highest.id, "HIGH")
+        assertTrue(high.isCorrect); assertEquals("Самый высокий → ${highest.label}", high.selectedOptionLabel)
+        assertEquals(2, high.progressDone); assertEquals(ExerciseStatus.COMPLETED, high.exerciseStatus)
+        assertEquals(listOf(lowest.id, highest.id), fixture.state(DeviceRole.CHILD).solvedOptionIds)
+    }
+
+    @Test fun `SEQUENCE keeps the shown order and accepts a card only in its own cell`() = runBlocking {
+        val fixture = Fixture(); fixture.load(1023); fixture.startCurrent()
+        val events = fixture.snapshot().options
+        assertEquals(5, events.size)
+        val dto = checkNotNull(fixture.state(DeviceRole.CHILD).exercise)
+        // The tablet gets the cards in the shown order, not sorted by their correct place.
+        assertEquals(events.map { it.id }, dto.options.map { it.id }); assertEquals(events.map { it.position }, dto.options.map { it.position })
+        assertNotEquals(events.sortedBy { it.position }.map { it.id }, dto.options.map { it.id })
+        assertEquals(events.map { it.groupKey }, dto.options.map { it.groupKey }); assertTrue(dto.options.all { it.imageAssetKey.startsWith("exercise_day_") })
+        val first = events.first(); val wrongCell = if (first.position == 1) 2 else 1
+        val wrong = fixture.answer(first.id, wrongCell.toString())
+        assertFalse(wrong.isCorrect); assertEquals("${first.label} → $wrongCell", wrong.selectedOptionLabel); assertEquals(5, wrong.progressTotal)
+        listOf("0", "6", "x", null).forEach { cell -> assertApiError(400) { fixture.answer(first.id, cell) } }
+        val right = fixture.answer(first.id, first.position.toString())
+        assertTrue(right.isCorrect); assertEquals(1, right.progressDone)
+        assertApiError(409) { fixture.answer(first.id, first.position.toString()) }
+        var last: AnswerExerciseResponse? = null
+        events.drop(1).forEach { last = fixture.answer(it.id, it.position.toString()) }
+        assertEquals(ExerciseStatus.COMPLETED, last?.exerciseStatus); assertEquals(5, last?.progressDone)
+    }
+
+    @Test fun `DIRECTIONS connects every car with an arrow of its direction`() = runBlocking {
+        val fixture = Fixture(); fixture.load(1033); fixture.startCurrent()
+        val cars = fixture.snapshot().options; val arrows = fixture.snapshot().gameConfig!!.groupLabels
+        assertEquals(9, cars.size); assertEquals(cars.map { it.groupKey!! }.sorted(), arrows.sorted())
+        assertEquals(arrows, fixture.state(DeviceRole.CHILD).exercise?.gameConfig?.groupLabels)
+        val car = cars[0]; val otherArrow = arrows.first { it != car.groupKey }
+        val wrong = fixture.answer(car.id, otherArrow)
+        assertFalse(wrong.isCorrect); assertEquals(otherArrow, wrong.secondaryValue); assertEquals(9, wrong.progressTotal)
+        assertTrue(wrong.selectedOptionLabel, wrong.selectedOptionLabel.endsWith(" → " + mapOf("N" to "↑", "NE" to "↗", "E" to "→", "SE" to "↘", "S" to "↓", "SW" to "↙", "W" to "←", "NW" to "↖").getValue(otherArrow)))
+        assertApiError(400) { fixture.answer(car.id, "UP") }
+        assertApiError(400) { fixture.answer(car.id) }
+        val right = fixture.answer(car.id, car.groupKey)
+        assertTrue(right.isCorrect); assertEquals(1, right.progressDone)
+        assertApiError(409) { fixture.answer(car.id, car.groupKey) }
+        var last: AnswerExerciseResponse? = null
+        cars.drop(1).forEach { last = fixture.answer(it.id, it.groupKey) }
+        assertEquals(ExerciseStatus.COMPLETED, last?.exerciseStatus); assertEquals(9, last?.progressDone)
+    }
+
+    @Test fun `GRID_MATH paints only the answer cells`() = runBlocking {
+        val fixture = Fixture(); fixture.load(1043); fixture.startCurrent()
+        val options = fixture.snapshot().options; val config = fixture.snapshot().gameConfig!!
+        assertEquals(4, config.gridSize); assertTrue(config.mathOp in setOf("+", "-"))
+        val answer = options.filter { it.groupKey == "R" }
+        assertEquals(16, answer.size)
+        val targets = answer.filter { it.isTarget == true }; val empty = answer.first { it.isTarget == false }
+        val dto = checkNotNull(fixture.state(DeviceRole.CHILD).exercise)
+        assertTrue(dto.options.all { it.cellIndex != null && it.isTarget != null })
+        assertEquals(targets.map { it.id }, dto.options.filter { it.isTarget == true }.map { it.id })
+        assertEquals(config.mathOp, dto.gameConfig?.mathOp); assertEquals(4, dto.gameConfig?.gridSize)
+        assertApiError(400) { fixture.answer(options.first { it.groupKey == "A" }.id) }
+        val wrong = fixture.answer(empty.id)
+        assertFalse(wrong.isCorrect); assertEquals("Клетка ${empty.cellIndex!! / 4 + 1}-${empty.cellIndex!! % 4 + 1}", wrong.selectedOptionLabel)
+        assertEquals(targets.size, wrong.progressTotal)
+        assertTrue(fixture.answer(targets[0].id).isCorrect)
+        assertApiError(409) { fixture.answer(targets[0].id) }
+        var last: AnswerExerciseResponse? = null
+        targets.drop(1).forEach { last = fixture.answer(it.id) }
+        assertEquals(ExerciseStatus.COMPLETED, (last ?: fixture.state(DeviceRole.CHILD).latestAnswer)?.exerciseStatus)
+        assertEquals(targets.map { it.id }, fixture.state(DeviceRole.SPECIALIST).solvedOptionIds)
+    }
+
+    @Test fun `V18 journal labels follow the contract`() = runBlocking {
+        val fixture = Fixture()
+        fun option(id: String, label: String?, position: Int, groupKey: String? = null, sequenceIndex: Int? = null, isTarget: Boolean? = null, cellIndex: Int? = null) =
+            ExerciseSnapshotOption(id, label, position = position, groupKey = groupKey, sequenceIndex = sequenceIndex, isTarget = isTarget, cellIndex = cellIndex)
+        fun config(level: Int = 1) = kz.oyla.server.model.GameExerciseConfig(generate = true, level = level)
+        fixture.loadSnapshots(listOf(
+            ExerciseSnapshot("h", ActivityType.HEIGHTS, "Кто выше?", "Найди", options = listOf(option("c1", "1-й", 1, "BOY", 5), option("c2", "2-й", 2, "GIRL", 3)),
+                gameConfig = config().copy(groupLabels = listOf("LOW", "HIGH"))),
+            ExerciseSnapshot("s", ActivityType.SEQUENCE, "Распорядок", "Расставь", options = listOf(
+                option("lunch", "Обед", 2, "13:00"), option("wake", "Проснулся", 1, "07:00"))),
+            ExerciseSnapshot("d", ActivityType.DIRECTIONS, "Машины", "Соедини", options = listOf(option("red", "RED", 1, "NE"), option("teal", "TEAL", 2, "S")),
+                gameConfig = config().copy(groupLabels = listOf("S", "NE"))),
+            ExerciseSnapshot("g", ActivityType.GRID_MATH, "Узоры", "Закрась", options = listOf(option("a", null, 1, "A", cellIndex = 5), option("r5", null, 2, "R", isTarget = true, cellIndex = 5),
+                option("r0", null, 3, "R", isTarget = false, cellIndex = 0)), gameConfig = config().copy(gridSize = 3, mathOp = "+"))
+        ))
+        fixture.startCurrent()
+        assertEquals("Самый низкий → 2-й", fixture.answer("c2", "LOW").selectedOptionLabel)
+        assertEquals("Самый высокий → 1-й", fixture.answer("c1", "HIGH").selectedOptionLabel)
+        fixture.next(); fixture.startCurrent()
+        assertEquals(listOf("lunch", "wake"), fixture.state(DeviceRole.CHILD).exercise?.options?.map { it.id })
+        assertEquals("Обед → 1", fixture.answer("lunch", "1").selectedOptionLabel)
+        assertEquals("Обед → 2", fixture.answer("lunch", "2").selectedOptionLabel)
+        assertEquals("Проснулся → 1", fixture.answer("wake", "1").selectedOptionLabel)
+        fixture.next(); fixture.startCurrent()
+        assertEquals("Красная → ↓", fixture.answer("red", "S").selectedOptionLabel)
+        assertEquals("Красная → ↗", fixture.answer("red", "NE").selectedOptionLabel)
+        assertEquals("Бирюзовая → ↓", fixture.answer("teal", "S").selectedOptionLabel)
+        fixture.next(); fixture.startCurrent()
+        assertEquals("Клетка 1-1", fixture.answer("r0").selectedOptionLabel)
+        val done = fixture.answer("r5")
+        assertEquals("Клетка 2-3", done.selectedOptionLabel); assertEquals(ExerciseStatus.COMPLETED, done.exerciseStatus)
+    }
+
+    @Test fun `a lesson of every V18 game at every level completes`() = runBlocking {
+        val fixture = Fixture(seed = 5); val ids = listOf(1001, 1011, 1021, 1031, 1041, 1002, 1012, 1022, 1032, 1042, 1003, 1013, 1023, 1033, 1043)
+        fixture.load(*ids.toIntArray())
+        ids.forEachIndexed { index, _ ->
+            fixture.startCurrent(); fixture.solveCurrent()
+            assertEquals(ExerciseStatus.COMPLETED, fixture.current().status)
+            if (index < ids.lastIndex) fixture.next()
+        }
+        val summary = fixture.service.summary(fixture.specialist)
+        assertEquals(ids.size, summary.completedExercises); assertEquals(ids.size, summary.firstAttemptCorrectCount)
+        assertEquals(List(3) { listOf(ActivityType.HEIGHTS, ActivityType.CLOCK, ActivityType.SEQUENCE, ActivityType.DIRECTIONS, ActivityType.GRID_MATH) }.flatten(), summary.exercises.map { it.activityType })
+    }
+
+    @Test fun `V18 types are generated only and GRID_MATH keeps its operator`() = runBlocking {
+        val fixture = Fixture()
+        V18Types.forEach { type ->
+            assertRejected(fixture, type, GameExerciseConfigDto(), "Это упражнение составляется автоматически: включите генерацию и выберите уровень от 1 до 3")
+            assertRejected(fixture, type, GameExerciseConfigDto(generate = true), "Выберите уровень сложности от 1 до 3")
+            assertRejected(fixture, type, GameExerciseConfigDto(generate = true, level = 0), "Уровень сложности должен быть от 1 до 3")
+            assertRejected(fixture, type, GameExerciseConfigDto(generate = true, level = 1), "Варианты этого упражнения составляются автоматически", listOf(ExerciseOptionInput(label = "07:00")))
+            val created = fixture.create(type, GameExerciseConfigDto(generate = true, level = 3, mathOp = "-", operandA = 7, gridSize = 5, groupLabels = listOf("LOW")))
+            assertEquals(true, created.gameConfig?.generate); assertEquals(3, created.gameConfig?.level)
+            // Only the level (and the GRID_MATH operator) is kept.
+            assertEquals(if (type == ActivityType.GRID_MATH) "-" else null, created.gameConfig?.mathOp)
+            assertNull(created.gameConfig?.operandA); assertNull(created.gameConfig?.gridSize); assertEquals(emptyList<String>(), created.gameConfig?.groupLabels)
+        }
+        assertRejected(fixture, ActivityType.GRID_MATH, GameExerciseConfigDto(generate = true, level = 2, mathOp = "×"), "Действие должно быть +, - или ±")
+        listOf("+", "±", " ").forEach { op -> fixture.create(ActivityType.GRID_MATH, GameExerciseConfigDto(generate = true, level = 2, mathOp = op)) }
+        val minus = fixture.create(ActivityType.GRID_MATH, GameExerciseConfigDto(generate = true, level = 1, mathOp = "-"))
+        fixture.loadCreated(minus.id)
+        val snapshot = fixture.snapshot()
+        assertEquals("-", snapshot.gameConfig?.mathOp); assertEquals(3, snapshot.gameConfig?.gridSize)
+    }
+
     // ---------- content API ----------
 
     @Test fun `new types must be generated with a level and no options`() = runBlocking {
@@ -383,6 +554,13 @@ class GeneratedGamesTest {
                 ActivityType.CATEGORY_HOUSE, ActivityType.MISSING -> options.filter { it.isTarget == true }.forEach { answer(it.id) }
                 ActivityType.ARROWS -> options.forEach { answer(it.id) }
                 ActivityType.BASKET -> config!!.requirements.forEach { need -> options.filter { it.localImageAssetKey == need.imageAssetKey }.take(need.count).forEach { answer(it.id) } }
+                ActivityType.CLOCK -> answer(checkNotNull(snapshot.correctOptionId))
+                ActivityType.HEIGHTS -> config!!.groupLabels.forEach { question ->
+                    answer((if (question == "LOW") options.minBy { it.sequenceIndex!! } else options.maxBy { it.sequenceIndex!! }).id, question)
+                }
+                ActivityType.SEQUENCE -> options.forEach { answer(it.id, it.position.toString()) }
+                ActivityType.DIRECTIONS -> options.forEach { answer(it.id, it.groupKey) }
+                ActivityType.GRID_MATH -> options.filter { it.groupKey == "R" && it.isTarget == true }.forEach { answer(it.id) }
                 else -> error("not a new type")
             }
         }
@@ -405,6 +583,7 @@ class GeneratedGamesTest {
 
     private companion object {
         val NewTypes = setOf("MATH", "PAIRS", "PARTS", "TYPE_WORD", "PHONETICS", "LABEL_SCENE", "BASKET", "CATEGORY_HOUSE", "MISSING", "PARKING", "ARROWS")
+        val V18Types = listOf(ActivityType.HEIGHTS, ActivityType.CLOCK, ActivityType.SEQUENCE, ActivityType.DIRECTIONS, ActivityType.GRID_MATH)
         fun id(suffix: Int): UUID = UUID.fromString("00000000-0000-0000-0000-%012d".format(suffix))
     }
 }

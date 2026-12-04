@@ -16,6 +16,7 @@ import kz.oyla.server.service.GenerationException
 import kz.oyla.server.storage.LocalMediaStorage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -27,7 +28,8 @@ class GameGeneratorTest {
     private val seeds = 0 until 60
     private val content = ContentService(InMemoryContentRepository(), InMemorySaasRepository(), LocalMediaStorage("build/test-media-generator"))
     private val poolKeys = PicturePool.Pictures.map { it.key }.toSet()
-    private val choiceLike = setOf(ActivityType.ODD_ONE, ActivityType.REMEMBER, ActivityType.COUNT, ActivityType.MATH, ActivityType.PAIRS, ActivityType.PARTS)
+    private val dayKeys = GameGenerator.DayEvents.map { it.key }.toSet()
+    private val choiceLike = setOf(ActivityType.ODD_ONE, ActivityType.REMEMBER, ActivityType.COUNT, ActivityType.MATH, ActivityType.PAIRS, ActivityType.PARTS, ActivityType.CLOCK)
 
     private fun forAll(type: ActivityType, config: GameExerciseConfig = GameExerciseConfig(), check: (level: Int, GeneratedExercise) -> Unit) {
         for (level in 1..3) for (seed in seeds) {
@@ -46,9 +48,11 @@ class GameGeneratorTest {
         assertTrue(generated.gameConfig.generate); assertEquals(level, generated.gameConfig.level)
         assertEquals(options.size, options.map { it.id }.distinct().size)
         options.forEach { assertEquals(4, UUID.fromString(it.id).version()) }
-        assertEquals((1..options.size).toList(), options.map { it.position })
+        // SEQUENCE: the list is the shuffled display order and the position is the correct place.
+        if (type == ActivityType.SEQUENCE) assertEquals((1..options.size).toList(), options.map { it.position }.sorted())
+        else assertEquals((1..options.size).toList(), options.map { it.position })
         options.mapNotNull { it.localImageAssetKey }.forEach { key ->
-            assertTrue("$key is not an APK picture", key in poolKeys || key.startsWith("shape_") || key == GameGenerator.CandyKey)
+            assertTrue("$key is not an APK picture", key in poolKeys || key.startsWith("shape_") || key == GameGenerator.CandyKey || key in dayKeys)
         }
         if (type in choiceLike) {
             assertNotNull(generated.correctOptionId)
@@ -311,6 +315,128 @@ class GameGeneratorTest {
         assertFalse(5 in GameGenerator.reachableCells(4, 0, setOf(1, 4), diagonals = true))
     }
 
+    // ---------- time, order, directions, cells ----------
+
+    @Test fun `HEIGHTS children have distinct heights with the level gap`() {
+        forAll(ActivityType.HEIGHTS) { level, g ->
+            val sizes = when (level) { 1 -> setOf(3); 2 -> setOf(4, 5); else -> setOf(6) }
+            assertTrue("${g.options.size} children", g.options.size in sizes)
+            assertEquals(listOf("LOW", "HIGH"), g.gameConfig.groupLabels)
+            val heights = g.options.map { checkNotNull(it.sequenceIndex) }
+            assertTrue(heights.all { it in 2..8 }); assertEquals(heights.size, heights.distinct().size)
+            val gap = if (level == 1) 2 else 1
+            assertTrue("gaps of $heights", heights.sorted().zipWithNext().all { (a, b) -> b - a >= gap })
+            assertTrue(g.options.all { it.groupKey in setOf("BOY", "GIRL") })
+            assertEquals((1..g.options.size).map { "$it-й" }, g.options.map { it.label })
+            assertTrue(g.options.all { it.isTarget == null && it.cellIndex == null && it.localImageAssetKey == null })
+        }
+        // Over many seeds every height and both looks appear, and the row is not always sorted.
+        val all = (0 until 200).map { GameGenerator.generate(ActivityType.HEIGHTS, GameExerciseConfig(generate = true, level = 3), Random(it)) }
+        assertEquals((2..8).toSet(), all.flatMap { g -> g.options.map { it.sequenceIndex!! } }.toSet())
+        assertEquals(setOf("BOY", "GIRL"), all.flatMap { g -> g.options.map { it.groupKey!! } }.toSet())
+        assertTrue(all.any { g -> g.options.map { it.sequenceIndex!! }.let { it != it.sorted() } })
+    }
+
+    @Test fun `CLOCK offers four unique times with the right distractors`() {
+        val label = Regex("""(0[1-9]|1[0-2]):[0-5][05]""")
+        forAll(ActivityType.CLOCK) { level, g ->
+            val hour = checkNotNull(g.gameConfig.operandA); val minute = checkNotNull(g.gameConfig.operandB)
+            assertTrue(hour in 1..12); assertTrue(minute in 0..55 && minute % 5 == 0)
+            assertEquals(4, g.options.size)
+            val labels = g.options.map { it.label!! }
+            assertEquals(4, labels.distinct().size)
+            labels.forEach { assertTrue(it, it.matches(label)) }
+            assertEquals("%02d:%02d".format(hour, minute), answerLabel(g))
+            val wrong = g.options.filter { it.id != g.correctOptionId }.map { option -> option.label!!.split(":").map { it.toInt() } }
+            when (level) {
+                1 -> { assertEquals(0, minute); assertTrue(wrong.all { it[1] == 0 && it[0] != hour }) }
+                2 -> {
+                    assertTrue(minute in setOf(0, 15, 30, 45))
+                    assertTrue(wrong.all { it[1] == minute && it[0] != hour })
+                    assertTrue(wrong.map { it[0] }.containsAll(listOf(hour % 12 + 1, (hour + 10) % 12 + 1)))
+                }
+                else -> {
+                    val swapped = listOf(if (minute == 0) 12 else minute / 5, hour % 12 * 5)
+                    val allowed = setOf(swapped, listOf(hour % 12 + 1, minute), listOf((hour + 10) % 12 + 1, minute), listOf(hour, (minute + 15) % 60), listOf(hour, (minute + 45) % 60))
+                    assertTrue("$wrong", wrong.all { it in allowed })
+                    if (swapped != listOf(hour, minute)) assertTrue("swapped hands $swapped missing in $wrong", swapped in wrong)
+                }
+            }
+        }
+        // Formatting: one-digit hours and minutes get a leading zero.
+        assertEquals("07:05", GameGenerator.clockLabel(7, 5)); assertEquals("12:30", GameGenerator.clockLabel(12, 30))
+        val minutes = (0 until 300).map { GameGenerator.generate(ActivityType.CLOCK, GameExerciseConfig(generate = true, level = 3), Random(it)).gameConfig.operandB!! }.toSet()
+        assertEquals((0..55 step 5).toSet(), minutes)
+    }
+
+    @Test fun `SEQUENCE shows the day events shuffled with their correct places`() {
+        val pool = GameGenerator.DayEvents.associateBy { it.key }
+        assertEquals(8, pool.size)
+        forAll(ActivityType.SEQUENCE) { level, g ->
+            assertEquals(listOf(3, 4, 5)[level - 1], g.options.size)
+            g.options.forEach { option ->
+                val event = checkNotNull(pool[option.localImageAssetKey]) { "${option.localImageAssetKey} is not a day event" }
+                assertEquals(event.label, option.label); assertEquals(event.time, option.groupKey)
+            }
+            assertEquals(g.options.size, g.options.map { it.localImageAssetKey }.distinct().size)
+            val byPlace = g.options.sortedBy { it.position }
+            assertEquals(byPlace.map { it.groupKey!! }.sorted(), byPlace.map { it.groupKey!! })
+            assertNotEquals("the shown order must differ from the correct one", byPlace.map { it.id }, g.options.map { it.id })
+            if (level == 1) assertEquals(3, g.options.map { pool.getValue(it.localImageAssetKey!!).partOfDay }.distinct().size)
+        }
+        // Morning before 10:00, day before 17:00, evening before 20:00, then night.
+        assertEquals(listOf(0, 0, 0, 1, 1, 1, 2, 3), GameGenerator.DayEvents.map { it.partOfDay })
+    }
+
+    @Test fun `DIRECTIONS cars and arrows have the same directions`() {
+        forAll(ActivityType.DIRECTIONS) { level, g ->
+            val cars = g.options.map { it.groupKey!! }; val arrows = g.gameConfig.groupLabels
+            assertEquals(listOf(4, 6, 9)[level - 1], cars.size)
+            assertEquals(cars.sorted(), arrows.sorted())
+            assertTrue(cars.all { it in GameGenerator.Directions })
+            val colors = g.options.map { it.label!! }
+            assertEquals(colors.size, colors.distinct().size); assertTrue(colors.all { it in GameGenerator.DirectionColors })
+            when (level) {
+                1 -> assertEquals(setOf("N", "E", "S", "W"), cars.toSet())
+                2 -> { assertTrue(cars.containsAll(listOf("N", "E", "S", "W"))); assertEquals(6, cars.distinct().size) }
+                else -> { assertEquals(GameGenerator.Directions.toSet(), cars.toSet()); assertEquals(1, cars.groupingBy { it }.eachCount().count { it.value == 2 }) }
+            }
+            assertNotEquals("cars and arrows are shuffled separately", cars, arrows)
+        }
+        assertEquals("Бирюзовая", GameGenerator.carName("TEAL")); assertEquals("Красная", GameGenerator.carName("RED"))
+    }
+
+    @Test fun `GRID_MATH answer cells follow the operator rules`() {
+        val operators = mutableMapOf<Int, MutableSet<String>>()
+        forAll(ActivityType.GRID_MATH) { level, g ->
+            val size = checkNotNull(g.gameConfig.gridSize); val op = checkNotNull(g.gameConfig.mathOp)
+            assertEquals(if (level == 3) 4 else 3, size)
+            assertTrue(op in setOf("+", "-")); if (level == 1) assertEquals("+", op)
+            operators.getOrPut(level) { mutableSetOf() } += op
+            val a = g.options.filter { it.groupKey == "A" }.map { it.cellIndex!! }.toSet()
+            val b = g.options.filter { it.groupKey == "B" }.map { it.cellIndex!! }.toSet()
+            val r = g.options.filter { it.groupKey == "R" }
+            assertEquals(g.options.size, a.size + b.size + r.size)
+            assertEquals((0 until size * size).toList(), r.map { it.cellIndex })
+            assertTrue((a + b).all { it in 0 until size * size })
+            val aRange = when (level) { 1 -> 2..3; 2 -> 3..5; else -> 4..7 }
+            assertTrue("A has ${a.size}", a.size in aRange)
+            if (level == 1) assertTrue("B has ${b.size}", b.size in 2..3)
+            val target = r.filter { it.isTarget == true }.map { it.cellIndex!! }.toSet()
+            assertTrue(r.all { it.isTarget != null })
+            if (op == "+") { assertTrue((a intersect b).isEmpty()); assertEquals(a + b, target); assertTrue(target.size < size * size) }
+            else { assertTrue(a.containsAll(b)); assertTrue(b.isNotEmpty() && b != a); assertEquals(a - b, target) }
+            assertTrue(target.isNotEmpty())
+        }
+        assertEquals(mapOf(1 to setOf("+"), 2 to setOf("+", "-"), 3 to setOf("+", "-")), operators)
+        // The content operator is a constraint; "±" mixes.
+        for (level in 1..3) for (seed in 0 until 30) {
+            assertEquals("-", GameGenerator.generate(ActivityType.GRID_MATH, GameExerciseConfig(generate = true, level = level, mathOp = "-"), Random(seed)).gameConfig.mathOp)
+            assertEquals("+", GameGenerator.generate(ActivityType.GRID_MATH, GameExerciseConfig(generate = true, level = level, mathOp = "+"), Random(seed)).gameConfig.mathOp)
+        }
+        assertEquals(setOf("+", "-"), (0 until 40).map { GameGenerator.generate(ActivityType.GRID_MATH, GameExerciseConfig(generate = true, level = 1, mathOp = "±"), Random(it)).gameConfig.mathOp }.toSet())
+    }
+
     @Test fun `generation is deterministic for a seed and varies between seeds`() {
         for (type in GameGenerator.Supported) {
             val config = GameExerciseConfig(generate = true, level = 2)
@@ -329,6 +455,7 @@ class GameGeneratorTest {
             ActivityType.SORT to GameExerciseConfig(groupLabels = listOf("Р", "Р")),
             ActivityType.SORT to GameExerciseConfig(groupLabels = listOf("Кошки", "Собаки")),
             ActivityType.MATH to GameExerciseConfig(mathOp = "/"),
+            ActivityType.GRID_MATH to GameExerciseConfig(mathOp = "×"),
             ActivityType.ODD_ONE to GameExerciseConfig(category = "dinosaurs"),
             ActivityType.BASKET to GameExerciseConfig(container = "box"),
             ActivityType.ARROWS to GameExerciseConfig(gridSize = 12),

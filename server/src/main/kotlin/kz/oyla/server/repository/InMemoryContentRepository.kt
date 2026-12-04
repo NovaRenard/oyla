@@ -89,7 +89,7 @@ class InMemoryContentRepository : ContentRepository {
         seedSystemGames(now)
     }
 
-    /** Mirrors V11__add_game_activity_types.sql, V12__add_more_game_types.sql, V13__more_exercise_variations.sql and V14__generated_games.sql with the same deterministic ids. */
+    /** Mirrors V11__add_game_activity_types.sql, V12__add_more_game_types.sql, V13__more_exercise_variations.sql, V14__generated_games.sql and V18__time_order_direction_games.sql with the same deterministic ids. */
     private fun seedSystemGames(now: Instant) {
         fun id(suffix: Int) = UUID.fromString("00000000-0000-0000-0000-%012d".format(suffix))
         data class Seed(val label: String, val key: String? = null, val correct: Boolean = false, val group: String? = null, val sequence: Int? = null)
@@ -301,6 +301,28 @@ class InMemoryContentRepository : ContentRepository {
         template(907, "Буквы и слова", "Печатаем слова, раскрашиваем звуки и подписываем картинки", 971, listOf(731, 306, 741, 751, 308, 732, 742))
         template(908, "Внимание и логика", "Угадай по частям, что пропало, тени и стрелки", 981, listOf(721, 303, 781, 302, 791, 309, 615))
         template(909, "Перетаскивание", "Корзинка, домик, парковка, подписи и корзины", 991, listOf(761, 771, 786, 625, 752, 762, 772))
+        // Mirrors V18__time_order_direction_games.sql.
+        val heights = "Найди самого низкого, а потом самого высокого"
+        game(1001, ActivityType.HEIGHTS, "Кто выше? (1)", heights, GameExerciseConfig(generate = true, level = 1), 0, emptyList())
+        game(1002, ActivityType.HEIGHTS, "Кто выше? (2)", heights, GameExerciseConfig(generate = true, level = 2), 0, emptyList())
+        game(1003, ActivityType.HEIGHTS, "Кто выше? (3)", heights, GameExerciseConfig(generate = true, level = 3), 0, emptyList())
+        val clock = "Посмотри на часы и выбери, который час"
+        game(1011, ActivityType.CLOCK, "Который час? Целые часы", clock, GameExerciseConfig(generate = true, level = 1), 0, emptyList())
+        game(1012, ActivityType.CLOCK, "Который час? Четверти часа", clock, GameExerciseConfig(generate = true, level = 2), 0, emptyList())
+        game(1013, ActivityType.CLOCK, "Который час? Каждые 5 минут", clock, GameExerciseConfig(generate = true, level = 3), 0, emptyList())
+        val day = "Расставь карточки по порядку: от утра до ночи"
+        game(1021, ActivityType.SEQUENCE, "Распорядок дня", day, GameExerciseConfig(generate = true, level = 1), 0, emptyList())
+        game(1022, ActivityType.SEQUENCE, "Распорядок дня: четыре дела", day, GameExerciseConfig(generate = true, level = 2), 0, emptyList())
+        game(1023, ActivityType.SEQUENCE, "Распорядок дня: пять дел", "Расставь карточки по порядку: посмотри на время", GameExerciseConfig(generate = true, level = 3), 0, emptyList())
+        val directions = "Соедини каждую стрелку с машиной, которая едет туда же"
+        game(1031, ActivityType.DIRECTIONS, "Куда едет машина?", directions, GameExerciseConfig(generate = true, level = 1), 0, emptyList())
+        game(1032, ActivityType.DIRECTIONS, "Куда едет машина: шесть машин", directions, GameExerciseConfig(generate = true, level = 2), 0, emptyList())
+        game(1033, ActivityType.DIRECTIONS, "Куда едет машина: все стороны", directions, GameExerciseConfig(generate = true, level = 3), 0, emptyList())
+        game(1041, ActivityType.GRID_MATH, "Сложи узоры", "Сложи два узора и закрась клетки ответа", GameExerciseConfig(generate = true, level = 1, mathOp = "+"), 0, emptyList())
+        game(1042, ActivityType.GRID_MATH, "Сложи и вычти узоры", "Сложи или вычти узоры и закрась клетки ответа", GameExerciseConfig(generate = true, level = 2, mathOp = "±"), 0, emptyList())
+        game(1043, ActivityType.GRID_MATH, "Узоры 4×4: сложи и вычти", "Сложи или вычти узоры и закрась клетки ответа", GameExerciseConfig(generate = true, level = 3, mathOp = "±"), 0, emptyList())
+        template(910, "Время, порядок, направления", "Кто выше, часы, распорядок дня, машины со стрелками и узоры", 1101,
+            listOf(1001, 1011, 1021, 1031, 1041, 1002, 1012, 1022, 1032, 1042, 1003, 1013, 1023, 1033, 1043))
     }
     private fun legacyInstruction(key: String) = when {
         key.startsWith("sound-r") -> "Найди картинку, в названии которой есть звук «Р»"

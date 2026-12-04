@@ -329,7 +329,8 @@ class ContentService(
                 if(game?.mazeLayout !in GameExerciseConfig.MazeLayouts) throw ApiException.validation("Выберите форму лабиринта: wave, zigzag или spiral")
             }
             ActivityType.MATH, ActivityType.PAIRS, ActivityType.PARTS, ActivityType.TYPE_WORD, ActivityType.PHONETICS, ActivityType.LABEL_SCENE,
-            ActivityType.BASKET, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING, ActivityType.PARKING, ActivityType.ARROWS -> error("unreachable: generated only")
+            ActivityType.BASKET, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING, ActivityType.PARKING, ActivityType.ARROWS,
+            ActivityType.HEIGHTS, ActivityType.CLOCK, ActivityType.SEQUENCE, ActivityType.DIRECTIONS, ActivityType.GRID_MATH -> error("unreachable: generated only")
             ActivityType.WHITEBOARD -> {
                 val config = whiteboard ?: throw ApiException.validation("Для WHITEBOARD нужны настройки доски")
                 if (config.availableColors.size !in 4..6 || config.availableColors.distinct().size != config.availableColors.size) throw ApiException.validation("Палитра доски должна содержать от 4 до 6 разных цветов")
@@ -375,6 +376,9 @@ class ContentService(
             ActivityType.BASKET -> GameExerciseConfig(container = input.container?.trim()?.lowercase()?.ifEmpty { null },
                 requirements = input.requirements.map { need -> BasketNeed(need.imageAssetKey.trim(), PicturePool.byKey(need.imageAssetKey.trim())?.word ?: need.label.trim(), need.count) })
             ActivityType.ARROWS -> GameExerciseConfig(gridSize = input.gridSize, startCell = input.startCell, blockedCells = input.blockedCells, diagonals = input.diagonals)
+            ActivityType.GRID_MATH -> GameExerciseConfig(mathOp = input.mathOp?.trim()?.ifEmpty { null })
+            // Only the level is configurable for these.
+            ActivityType.HEIGHTS, ActivityType.CLOCK, ActivityType.SEQUENCE, ActivityType.DIRECTIONS,
             ActivityType.PARKING, ActivityType.SINGLE_CHOICE, ActivityType.WHITEBOARD -> GameExerciseConfig()
         }
         return specific.copy(generate = input.generate, level = input.level)

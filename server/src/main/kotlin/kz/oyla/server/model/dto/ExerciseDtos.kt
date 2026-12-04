@@ -138,7 +138,8 @@ data class AnswerExerciseRequest(
     val clientEventId: String,
     /**
      * MEMORY: second card option id; SORT: "A" or "B"; SHADOW: shadow (slot) option id; PHONETICS: colour key;
-     * LABEL_SCENE: object option id; PARKING: spot colour; ignored otherwise.
+     * LABEL_SCENE: object option id; PARKING: spot colour; HEIGHTS: "LOW" or "HIGH"; SEQUENCE: cell "1".."n";
+     * DIRECTIONS: arrow key ("N".."NW"); ignored otherwise.
      */
     val secondaryValue: String? = null
 )

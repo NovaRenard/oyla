@@ -1,6 +1,6 @@
 package kz.oyla.server.model
 
-// Generated together with V17__ablls_skill_map.sql: keep the two in step (SkillCatalogTest checks it).
+// Generated together with V17__ablls_skill_map.sql (types added later: V18): keep them in step (SkillCatalogTest checks it).
 
 object SystemSkillCatalog {
     val skills: List<SkillRecord> = listOf(
@@ -87,6 +87,12 @@ object SystemSkillCatalog {
         ActivityType.CATEGORY_HOUSE to listOf("Л7").map { byCode.getValue(it) },
         ActivityType.MISSING to listOf("Л9", "А9").map { byCode.getValue(it) },
         ActivityType.PARKING to listOf("С2", "Л1").map { byCode.getValue(it) },
-        ActivityType.ARROWS to listOf("А4", "Л12").map { byCode.getValue(it) }
+        ActivityType.ARROWS to listOf("А4", "Л12").map { byCode.getValue(it) },
+        // V18__time_order_direction_games.sql
+        ActivityType.HEIGHTS to listOf("С4", "Л8").map { byCode.getValue(it) },
+        ActivityType.CLOCK to listOf("А7", "А14").map { byCode.getValue(it) },
+        ActivityType.SEQUENCE to listOf("Л6", "Л10").map { byCode.getValue(it) },
+        ActivityType.DIRECTIONS to listOf("Л1", "С1").map { byCode.getValue(it) },
+        ActivityType.GRID_MATH to listOf("Л11", "Л1").map { byCode.getValue(it) }
     )
 }
