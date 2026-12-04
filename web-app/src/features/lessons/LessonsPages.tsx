@@ -1,3 +1,4 @@
+import { useRowLink } from "../../ui/Menu";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { useMemo, useState } from "react";
@@ -29,13 +30,13 @@ export function LessonsPage() {
     const haystack = `${lesson.childName} ${lesson.specialistName} ${lesson.templateName ?? ""}`.toLocaleLowerCase();
     return matchesStatus && matchesDate && (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase()));
   }), [lessons.data, status, date, query]);
-  return <><div className="page-heading"><div><p className="eyebrow">История</p><h1>Занятия</h1><p className="muted">История запусков и завершённых занятий центра.</p></div></div>
+  return <><div className="page-heading"><div><h1>Занятия</h1><p className="muted">История запусков и завершённых занятий центра.</p></div></div>
     <section className="panel"><div className="toolbar"><div className="filter-row"><label className="field compact-field"><span>Статус</span><select value={status} onChange={(event) => setStatus(event.target.value as "ALL" | LessonStatus)}>{statuses.map((value) => <option key={value} value={value}>{statusLabels[value]}</option>)}</select></label><label className="field compact-field"><span>Дата</span><input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label></div><label className="search"><span className="sr-only">Поиск занятия</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Ребёнок или специалист" /></label></div>
       {lessons.isLoading ? <PageLoading /> : lessons.isError ? <Failure message={messageForError(lessons.error)} onRetry={() => void lessons.refetch()} /> : visible.length ? <LessonsTable lessons={visible} /> : <div className="empty-state"><strong>Занятий не найдено</strong><p>Измените фильтры или проведите первое занятие на планшете специалиста.</p></div>}</section>
   </>;
 }
 
-export function LessonsTable({ lessons }: { lessons: Lesson[] }) { return <div className="table-wrap"><table><thead><tr><th>Дата и время</th><th>Ребёнок</th><th>Специалист</th><th>Шаблон</th><th>Статус</th><th>Длительность</th><th>Упражнения</th><th /></tr></thead><tbody>{lessons.map((lesson) => <tr key={lesson.id}><td>{formatDate(lesson.startedAt)}</td><td>{lesson.childName}</td><td>{lesson.specialistName}</td><td>{lesson.templateName ?? "Базовое занятие Oyla"}</td><td>{lessonStatus(lesson.status)}</td><td>{formatDuration(lesson.durationMs)}</td><td>{lesson.exerciseCount}</td><td><Link className="table-link" to={`/lessons/${lesson.id}`}>Открыть</Link></td></tr>)}</tbody></table></div>; }
+export function LessonsTable({ lessons }: { lessons: Lesson[] }) { const rowLink = useRowLink(); return <div className="table-wrap"><table><thead><tr><th>Дата и время</th><th>Ребёнок</th><th>Специалист</th><th>Шаблон</th><th>Статус</th><th>Длительность</th><th>Упражнения</th></tr></thead><tbody>{lessons.map((lesson) => <tr key={lesson.id} {...rowLink(`/lessons/${lesson.id}`)}><td>{formatDate(lesson.startedAt)}</td><td>{lesson.childName}</td><td>{lesson.specialistName}</td><td>{lesson.templateName ?? "Базовое занятие Oyla"}</td><td>{lessonStatus(lesson.status)}</td><td>{formatDuration(lesson.durationMs)}</td><td>{lesson.exerciseCount}</td></tr>)}</tbody></table></div>; }
 
 export function LessonDetailsPage() {
   const { lessonId = "" } = useParams(); const details = useQuery({ queryKey: ["lesson", lessonId], queryFn: () => api.getLesson(lessonId) });

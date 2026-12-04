@@ -1,3 +1,4 @@
+import { isStaleDevice } from "../layout/AppLayout";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -13,7 +14,6 @@ import { DeviceStatusBadge, formatDate, roleName } from "./DeviceBits";
 
 type Filter = "ALL" | "CHILD" | "SPECIALIST";
 const filterLabels: Record<Filter, string> = { ALL: "Все", CHILD: "Детские", SPECIALIST: "Специалиста" };
-const STALE_MS = 3 * 24 * 60 * 60 * 1000;
 type ConnectDefaults = { deviceName: string; deviceRole: DeviceRole };
 
 export function DevicesPage() {
@@ -26,7 +26,7 @@ export function DevicesPage() {
   const connected = all.filter((device) => device.status === "ACTIVE" && matches(device));
   const inactive = all.filter((device) => device.status !== "ACTIVE" && matches(device));
   const activeCount = all.filter((device) => device.status === "ACTIVE").length; const onlineCount = all.filter((device) => device.status === "ACTIVE" && device.isOnline).length;
-  const stale = all.find((device) => device.status === "ACTIVE" && !device.isOnline && device.lastSeenAt && Date.now() - Date.parse(device.lastSeenAt) > STALE_MS);
+  const stale = all.find(isStaleDevice);
   const update = useMutation({ mutationFn: (input: { device: Device; status: "ACTIVE" | "BLOCKED" }) => api.updateDevice(input.device.id, { status: input.status }), onSuccess: (device) => { void cache.invalidateQueries({ queryKey: ["devices"] }); toast.show(device.status === "BLOCKED" ? "Планшет заблокирован" : "Планшет разблокирован"); }, onError: (error) => toast.show(messageForError(error), "error") });
   const remove = useMutation({ mutationFn: (device: Device) => api.deleteDevice(device.id), onSuccess: (_, device) => { void cache.invalidateQueries({ queryKey: ["devices"] }); toast.show(`«${device.name}» удалён из списка`); setDeleting(null); }, onError: (error) => toast.show(messageForError(error), "error") });
   const menuFor = (device: Device): MenuItem[] => [
@@ -36,7 +36,7 @@ export function DevicesPage() {
     "divider",
     { label: "Удалить из списка", danger: true, onSelect: () => setDeleting(device) },
   ];
-  return <><div className="page-heading"><div><p className="eyebrow">Устройства</p><h1>Планшеты</h1><p className="muted">{activeCount ? `${activeCount} подключено · ${onlineCount} онлайн` : "Подключайте и проверяйте планшеты центра."}</p></div><button className="primary-button" onClick={() => setConnect({ deviceName: "", deviceRole: "CHILD" })}>Подключить планшет</button></div>
+  return <><div className="page-heading"><div><h1>Планшеты</h1><p className="muted">{activeCount ? `${activeCount} подключено · ${onlineCount} онлайн` : "Подключайте и проверяйте планшеты центра."}</p></div><button className="primary-button" onClick={() => setConnect({ deviceName: "", deviceRole: "CHILD" })}>Подключить планшет</button></div>
     {stale && <div className="notice"><span>«{stale.name}» не выходил на связь {Math.floor((Date.now() - Date.parse(stale.lastSeenAt!)) / 86_400_000)} дн. Возможно, он выключен или удалено приложение.</span><Link to={`/devices/${stale.id}`}>Посмотреть</Link></div>}
     {devices.isLoading ? <PageLoading /> : devices.isError ? <Failure message={messageForError(devices.error)} onRetry={() => void devices.refetch()} /> : !all.length
       ? <section className="panel"><div className="empty-state"><strong>Планшеты ещё не подключены</strong><p>Создайте код подключения и введите его в приложении Oyla на планшете.</p><button className="primary-button" onClick={() => setConnect({ deviceName: "", deviceRole: "CHILD" })}>Подключить планшет</button></div></section>
