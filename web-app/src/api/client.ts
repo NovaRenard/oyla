@@ -1,4 +1,4 @@
-import { ApiError, type ActivationCode, type ActivityType, type AuthResponse, type Center, type Child, type ContentExercise, type ContentOwnership, type CrmChildrenPreview, type CrmConnectionTest, type CrmImportResult, type CrmIntegration, type CrmSyncResult, type Device, type DeviceRole, type DeviceStatus, type Lesson, type LessonDetails, type LessonStatus, type LessonTemplate, type MediaAsset, type MeResponse, type Specialist, type WhiteboardExerciseConfig } from "./types";
+import { ApiError, type ActivationCode, type ActivityType, type AuthResponse, type Center, type Child, type ContentExercise, type ContentOwnership, type CrmChildrenPreview, type CrmConnectionTest, type CrmImportResult, type CrmIntegration, type CrmSyncResult, type Device, type DeviceRole, type DeviceStatus, type Lesson, type LessonDetails, type LessonStatus, type LessonTemplate, type MediaAsset, type MeResponse, type Specialist, type WhiteboardExerciseConfig, type SkillCategory, type ExerciseSkills, type ChildSkillProfile, type SkillAssessmentSummary, type SkillAssessment, type SkillGoal, type SkillLevel } from "./types";
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? "";
 let accessToken: string | null = null;
@@ -115,6 +115,7 @@ export const api = {
   cancelActivationCode: (id: string) => authenticated<void>(`/api/v1/devices/activation-codes/${id}`, { method: "DELETE" }),
   updateDevice: (id: string, input: { name?: string; role?: DeviceRole; status?: DeviceStatus }) => authenticated<Device>(`/api/v1/devices/${id}`, { method: "PATCH", body: input }),
   unlinkDevice: (id: string) => authenticated<void>(`/api/v1/devices/${id}/unlink`, { method: "POST" }),
+  deleteDevice: (id: string) => authenticated<void>(`/api/v1/devices/${id}`, { method: "DELETE" }),
   listChildren: (filters?: { status?: "ACTIVE" | "ARCHIVED" | "ALL"; search?: string }) => {
     const query = new URLSearchParams();
     if (filters?.status) query.set("status", filters.status);
@@ -126,6 +127,7 @@ export const api = {
   updateChild: (id: string, input: { firstName?: string; lastName?: string; birthDate?: string }) => authenticated<Child>(`/api/v1/children/${id}`, { method: "PATCH", body: input }),
   archiveChild: (id: string) => authenticated<Child>(`/api/v1/children/${id}/archive`, { method: "POST" }),
   restoreChild: (id: string) => authenticated<Child>(`/api/v1/children/${id}/restore`, { method: "POST" }),
+  deleteChild: (id: string) => authenticated<void>(`/api/v1/children/${id}`, { method: "DELETE" }),
   getCrmIntegration: async () => (await authenticated<CrmIntegration | undefined>("/api/v1/integrations/crm")) ?? null,
   createCrmIntegration: (input: { name?: string; baseUrl: string; apiKey: string }) => authenticated<CrmIntegration>("/api/v1/integrations/crm", { method: "POST", body: input }),
   updateCrmIntegration: (input: { name?: string; baseUrl?: string; apiKey?: string }) => authenticated<CrmIntegration>("/api/v1/integrations/crm", { method: "PATCH", body: input }),
@@ -145,6 +147,17 @@ export const api = {
   updateSpecialist: (id: string, input: { firstName?: string; lastName?: string; specialization?: string }) => authenticated<Specialist>(`/api/v1/specialists/${id}`, { method: "PATCH", body: input }),
   archiveSpecialist: (id: string) => authenticated<Specialist>(`/api/v1/specialists/${id}/archive`, { method: "POST" }),
   restoreSpecialist: (id: string) => authenticated<Specialist>(`/api/v1/specialists/${id}/restore`, { method: "POST" }),
+  deleteSpecialist: (id: string) => authenticated<void>(`/api/v1/specialists/${id}`, { method: "DELETE" }),
+  skillCatalog: () => authenticated<SkillCategory[]>("/api/v1/skills"),
+  exerciseSkillLinks: () => authenticated<ExerciseSkills[]>("/api/v1/skills/exercise-links"),
+  exerciseSkills: (id: string) => authenticated<ExerciseSkills>(`/api/v1/exercises/${id}/skills`),
+  replaceExerciseSkills: (id: string, skillIds: string[]) => authenticated<ExerciseSkills>(`/api/v1/exercises/${id}/skills`, { method: "PUT", body: { skillIds } }),
+  childSkills: (childId: string) => authenticated<ChildSkillProfile>(`/api/v1/children/${childId}/skills`),
+  skillAssessments: (childId: string) => authenticated<SkillAssessmentSummary[]>(`/api/v1/children/${childId}/skill-assessments`),
+  skillAssessment: (childId: string, id: string) => authenticated<SkillAssessment>(`/api/v1/children/${childId}/skill-assessments/${id}`),
+  createSkillAssessment: (childId: string, input: { assessedOn?: string; specialistId?: string; note?: string; scores: Array<{ skillId: string; level: SkillLevel }> }) => authenticated<SkillAssessment>(`/api/v1/children/${childId}/skill-assessments`, { method: "POST", body: input }),
+  deleteSkillAssessment: (childId: string, id: string) => authenticated<void>(`/api/v1/children/${childId}/skill-assessments/${id}`, { method: "DELETE" }),
+  replaceSkillGoals: (childId: string, skillIds: string[]) => authenticated<SkillGoal[]>(`/api/v1/children/${childId}/skill-goals`, { method: "PUT", body: { skillIds } }),
   listLessons: (filters?: { childId?: string; specialistId?: string; status?: LessonStatus }) => {
     const query = new URLSearchParams();
     if (filters?.childId) query.set("childId", filters.childId);
@@ -210,5 +223,7 @@ export function messageForError(error: unknown): string {
     CHILD_MANAGED_BY_CRM: "Эти данные ребёнка управляются CRM.",
     VALIDATION_ERROR: "Проверьте заполнение полей.",
   };
+  // The server explains conflicts and validation failures in plain Russian; show its words when it gives them.
+  if ((error.body.code === "CONFLICT" || error.body.code === "VALIDATION_ERROR") && error.body.message && /[а-яё]/i.test(error.body.message)) return error.body.message;
   return known[error.body.code] ?? "Не удалось выполнить действие. Попробуйте ещё раз.";
 }

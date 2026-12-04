@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BrowserRouter, MemoryRouter, Route, Routes } from "react-router-dom";
 import { api, tokenStore } from "../api/client";
@@ -10,6 +10,7 @@ import { DevicesPage, DeviceDetailsPage } from "./devices/DevicesPages";
 import { DeviceStatusBadge } from "./devices/DeviceBits";
 import { ExerciseEditorPage, TemplateEditorPage } from "./content/ContentPages";
 import { CrmIntegrationPage } from "./settings/IntegrationsPages";
+import { ChildDetailsPage, ChildrenPage } from "./children/ChildrenPages";
 
 const auth = { user: { id: "u1", email: "owner@example.com", firstName: "Алия", status: "ACTIVE" }, centers: [{ center: { id: "c1", name: "Центр", slug: "center", status: "ACTIVE", timezone: "Asia/Almaty" }, role: "OWNER", status: "ACTIVE" }], activeCenter: { id: "c1", name: "Центр", slug: "center", status: "ACTIVE", timezone: "Asia/Almaty" }, accessToken: "access-token", accessTokenExpiresAt: "2030-01-01T00:00:00Z" };
 const device = { id: "d1", name: "Детский планшет — Кабинет 1", role: "CHILD" as const, status: "ACTIVE" as const, isOnline: false, activatedAt: "2026-01-01T00:00:00Z" };
@@ -98,7 +99,7 @@ describe("web device flow", () => {
       if (url.includes("activation-codes") && init?.method === "POST") return Promise.resolve(json({ id: "a1", activationCode: "ABCD2345", expiresAt: "2030-01-01T00:10:00Z", deviceName: "Кабинет 1", deviceRole: "CHILD" }));
       if (url.includes("/devices")) {
         deviceRequests += 1;
-        return Promise.resolve(json(deviceRequests >= 3 ? [{ ...device, id: "new-device", name: "Кабинет 1", isOnline: true, activatedAt: new Date().toISOString() }] : []));
+        return Promise.resolve(json(deviceRequests >= 2 ? [{ ...device, id: "new-device", name: "Кабинет 1", isOnline: true, activatedAt: new Date().toISOString() }] : []));
       }
       return Promise.resolve(json([]));
     }));
@@ -189,5 +190,86 @@ describe("CRM integration settings", () => {
     await waitFor(() => expect(submitted).toMatchObject({ baseUrl: "https://crm.example.kz", apiKey: "one-time-crm-key" }));
     expect(screen.queryByText("one-time-crm-key")).not.toBeInTheDocument();
     expect(await screen.findByText("••••••••••••")).toBeInTheDocument();
+  });
+});
+
+const child = { id: "k1", firstName: "Амир", lastName: "Б.", status: "ARCHIVED", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" };
+function withAuth(fetchImpl: (url: string, init?: RequestInit) => Response | undefined) {
+  return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("/refresh")) return Promise.resolve(json(auth));
+    if (url.includes("/auth/me")) return Promise.resolve(json({ user: auth.user, centers: auth.centers, activeCenter: auth.activeCenter }));
+    return Promise.resolve(fetchImpl(url, init) ?? json([]));
+  });
+}
+function renderAt(path: string, routes: React.ReactNode) {
+  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider><AuthProvider><MemoryRouter initialEntries={[path]}><Routes>{routes}</Routes></MemoryRouter></AuthProvider></ToastProvider></QueryClientProvider>);
+}
+
+describe("children", () => {
+  it("opens a child by clicking anywhere on the row", async () => {
+    vi.stubGlobal("fetch", withAuth((url) => url.includes("/children?") ? json([child]) : undefined));
+    renderAt("/children", <><Route path="/children" element={<ChildrenPage />} /><Route path="/children/:childId" element={<div>Карточка открыта</div>} /></>);
+    fireEvent.click(await screen.findByText("Амир Б."));
+    expect(await screen.findByText("Карточка открыта")).toBeInTheDocument();
+    expect(screen.queryByText("Открыть")).not.toBeInTheDocument();
+  });
+
+  it("deletes an archived child from the row menu with a short question", async () => {
+    let deleted = false;
+    vi.stubGlobal("fetch", withAuth((url, init) => {
+      if (init?.method === "DELETE" && url.endsWith("/children/k1")) { deleted = true; return empty(); }
+      return url.includes("/children?") ? json(deleted ? [] : [child]) : undefined;
+    }));
+    renderAt("/children", <Route path="/children" element={<ChildrenPage />} />);
+    await screen.findByText("Амир Б.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Действия: Амир Б." })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Действия: Амир Б." }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Удалить навсегда" }));
+    expect(screen.getByRole("dialog", { name: "Удалить навсегда?" })).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).queryByRole("textbox")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Удалить" }));
+    await waitFor(() => expect(deleted).toBe(true));
+    expect(await screen.findByText("Детей пока нет")).toBeInTheDocument();
+  });
+
+  it("shows the skill map with goals and lets a specialist assess", async () => {
+    const skill = (id: string, code: string, title: string, level?: string, isGoal = false) => ({ id, code, title, level, isGoal, practice: { attempts: 4, correct: 3 } });
+    const profile = { childId: "k1", practiceSince: "2026-11-04T00:00:00Z", lastAssessment: { id: "a1", assessedOn: "2026-11-20", scoredCount: 2, createdAt: "2026-11-20T00:00:00Z", specialistName: "А. Серикова" },
+      categories: [{ code: "COGNITIVE", letter: "Л", name: "Логические и познавательные процессы", total: 2, acquired: 1, prompted: 0, acquiredDelta: 1, skills: [skill("s1", "Л1", "Соотносит одинаковые предметы", "ACQUIRED"), skill("s4", "Л4", "Находит лишнее", undefined, true)] }],
+      goals: [{ id: "g1", skillId: "s4", code: "Л4", title: "Находит лишнее", category: "COGNITIVE", status: "ACTIVE", createdAt: "2026-11-20T00:00:00Z" }] };
+    let posted: unknown;
+    vi.stubGlobal("fetch", withAuth((url, init) => {
+      if (url.endsWith("/skill-assessments") && init?.method === "POST") { posted = JSON.parse(String(init.body)); return json({ summary: profile.lastAssessment, scores: [] }, 201); }
+      if (url.endsWith("/children/k1")) return json({ ...child, status: "ACTIVE" });
+      if (url.endsWith("/children/k1/skills")) return json(profile);
+      return undefined;
+    }));
+    renderAt("/children/k1", <Route path="/children/:childId" element={<ChildDetailsPage />} />);
+    expect(await screen.findByText("Карта навыков")).toBeInTheDocument();
+    expect(screen.getByText("Л4", { selector: ".skill-cell" })).toHaveClass("goal");
+    expect(screen.getByText(/3 из 4 верно/)).toBeInTheDocument();
+    expect(screen.queryByText("Последние занятия")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Провести оценку" }));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Находит лишнее" })).getByRole("radio", { name: "С подсказкой" }));
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить оценку" }));
+    await waitFor(() => expect(posted).toMatchObject({ scores: [{ skillId: "s1", level: "ACQUIRED" }, { skillId: "s4", level: "PROMPTED" }] }));
+  });
+});
+
+describe("devices list", () => {
+  it("hides delete for connected tablets and removes an unlinked one after a short question", async () => {
+    tokenStore.set("access-token"); let deleted = false;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "DELETE") { deleted = true; return Promise.resolve(empty()); }
+      return Promise.resolve(json(deleted ? [device] : [device, { ...device, id: "old", name: "Старый планшет", status: "UNLINKED" }]));
+    }));
+    render(<TestProviders><DevicesPage /></TestProviders>);
+    await screen.findByText("Старый планшет");
+    expect(screen.queryByRole("button", { name: `Действия: ${device.name}` })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Действия: Старый планшет" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Удалить из списка" }));
+    fireEvent.click(screen.getByRole("button", { name: "Удалить" }));
+    await waitFor(() => expect(screen.queryByText("Старый планшет")).not.toBeInTheDocument());
   });
 });

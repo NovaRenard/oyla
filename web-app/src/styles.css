@@ -137,3 +137,97 @@ hr { height: 1px; margin: 1.6rem 0; border: 0; background: #e8e5df; }
 @media (max-width: 1050px) { .metric-grid { grid-template-columns: repeat(3, 1fr); } }
 @media (max-width: 760px) { .auth-page { grid-template-columns: 1fr; }.auth-brand { min-height: 180px; padding: 2.3rem; }.auth-brand .wordmark { font-size: 4rem; }.auth-brand p { margin-bottom: 0; }.auth-card { align-self: start; }.app-shell { grid-template-columns: 1fr; }.sidebar { display: none; }.mobile-mark { display: inline; }.topbar { min-height: 62px; }.user-menu > span:first-child { display: none; }.main-content { padding: 1.25rem; }.page-heading { align-items: flex-start; flex-direction: column; }.metric-grid { grid-template-columns: repeat(2, 1fr); }.toolbar { align-items: stretch; flex-direction: column; }.search input { width: 100%; }.detail-grid { grid-template-columns: 1fr; }.form-grid { grid-template-columns: 1fr; }.activity-row { align-items: flex-start; flex-direction: column; }.activity-row div:last-child { justify-items: start; }.dialog-actions { align-items: stretch; flex-direction: column; }.dialog-actions > * { width: 100%; }.modal { padding: 1.35rem; }.content-option { grid-template-columns: 1.5rem 1fr; }.content-option .option-image { grid-column: 2; }.content-option .field { grid-column: 2; }.content-option .correct-choice { grid-column: 2; }.template-builder { grid-template-columns: 1fr; }.integration-card { grid-template-columns: 1fr; justify-items: start; }.settings-link-panel { align-items: flex-start; flex-direction: column; } }
 @media (max-width: 400px) { .metric-grid { grid-template-columns: 1fr; }.topbar { padding: .8rem 1rem; }.role-label { display: none; } }
+textarea { font: inherit; border: 1px solid #d6d3c9; border-radius: 11px; background: #fffefa; color: #26372f; padding: .72rem .82rem; outline: none; resize: vertical; }
+.clickable-row { cursor: pointer; }
+.clickable-row:hover td { background: #f6f8f2; }
+.clickable-row:focus-visible { outline: 2px solid #4d8a72; outline-offset: -2px; }
+td.menu-cell { width: 1%; padding-top: .4rem; padding-bottom: .4rem; text-align: right; }
+.action-menu { position: relative; display: inline-block; }
+.menu-trigger { display: grid; width: 2.2rem; height: 2.2rem; place-items: center; border: 0; border-radius: 9px; background: transparent; color: #5d6c64; font-size: 1.25rem; line-height: 1; }
+.menu-trigger:hover, .menu-trigger[aria-expanded="true"] { background: #eaefe7; }
+.menu-popover { position: absolute; z-index: 15; top: calc(100% + 4px); right: 0; display: grid; min-width: 210px; padding: .35rem; border: 1px solid #e0dfd8; border-radius: 12px; background: #fffefa; box-shadow: 0 12px 30px #1d302522; text-align: left; }
+.menu-popover button { border: 0; border-radius: 8px; background: transparent; padding: .6rem .75rem; color: #2d3d35; text-align: left; font-size: .9rem; white-space: nowrap; }
+.menu-popover button:hover:not(:disabled) { background: #f0f4ee; }
+.menu-popover button.danger { color: #a54f4b; }
+.menu-popover hr { margin: .3rem .2rem; }
+.modal-confirm { width: min(100%, 400px); }
+.modal-confirm h2 { margin-bottom: .5rem; }
+.dialog-actions.end { justify-content: flex-end; }
+.heading-actions { display: flex; align-items: center; gap: .6rem; }
+.tabs { display: flex; gap: .3rem; margin: -.4rem 0 1.25rem; border-bottom: 1px solid #e4e2dc; }
+.tabs button { border: 0; border-bottom: 2px solid transparent; background: transparent; padding: .7rem .9rem; color: #6a776f; font-weight: 650; }
+.tabs button.active { border-color: #2f7a67; color: #1d5948; }
+.tabs button small { margin-left: .35rem; border-radius: 100px; background: #e9eee8; padding: .05rem .4rem; font-size: .72rem; }
+.section-title { margin: 1.6rem 0 .8rem; color: #6d7772; font-size: .8rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.device-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .9rem; }
+.device-card { display: grid; gap: .55rem; border: 1px solid #e0dfd8; border-radius: 14px; background: #fffefa; padding: 1rem; color: inherit; }
+.device-card:hover { border-color: #90bba0; text-decoration: none; box-shadow: 0 5px 15px #29442e12; }
+.device-card header { display: flex; align-items: flex-start; justify-content: space-between; gap: .6rem; }
+.device-card small { color: #758178; }
+.role-chip { width: fit-content; border-radius: 6px; padding: .15rem .45rem; font-size: .72rem; font-weight: 700; }
+.role-chip.child { background: #e6f0ea; color: #1f4d3b; }
+.role-chip.specialist { background: #dce6f2; color: #234a75; }
+.device-list { display: grid; border: 1px solid #e0dfd8; border-radius: 14px; background: #fffefa; }
+.device-list-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .65rem .6rem .65rem 1rem; border-top: 1px solid #eceae4; }
+.device-list-row:first-child { border-top: 0; }
+.device-list-row > div:first-child { display: grid; gap: .15rem; }
+.device-list-row small { color: #758178; }
+.device-list-row > div:last-child { display: flex; align-items: center; gap: .5rem; }
+.notice { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; border-radius: 12px; background: #fbefd9; padding: .8rem 1rem; color: #6d4709; font-size: .9rem; }
+/* Skill map */
+.skill-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 1rem; align-items: start; }
+.skill-legend { display: flex; flex-wrap: wrap; gap: .9rem; color: #66736b; font-size: .8rem; }
+.skill-legend span { display: inline-flex; align-items: center; gap: .35rem; }
+.skill-legend i { width: .85rem; height: .85rem; border-radius: 4px; }
+.skill-category { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 1rem; align-items: center; padding: .9rem 0; border-top: 1px solid #eceae4; }
+.skill-category-name { display: flex; align-items: center; gap: .6rem; }
+.skill-letter { display: grid; flex: none; width: 2rem; height: 2rem; place-items: center; border-radius: 9px; font-weight: 800; }
+.skill-category-name div { display: grid; gap: .1rem; }
+.skill-category-name small { color: #758178; }
+.skill-delta { color: #2e7a57; font-weight: 700; }
+.skill-cells { display: flex; flex-wrap: wrap; gap: .35rem; }
+.skill-cell { position: relative; display: grid; min-width: 2.6rem; height: 2.3rem; place-items: center; border: 0; border-radius: 8px; padding: 0 .4rem; font-size: .78rem; font-weight: 700; }
+.skill-cell.goal { box-shadow: inset 0 0 0 2px #d98a0b; }
+.skill-cell.selected { outline: 2px solid #26372f; outline-offset: 1px; }
+.skill-cell.up::after { content: "↑"; position: absolute; top: -.35rem; right: -.25rem; display: grid; width: .95rem; height: .95rem; place-items: center; border-radius: 50%; background: #fffefa; color: #2e7a57; font-size: .65rem; box-shadow: 0 1px 2px #0003; }
+.lvl-none { background: #ecebe4; color: #5f6b64; }
+.lvl-unknown { background: #fffefa; color: #9aa59e; box-shadow: inset 0 0 0 1px #dcdad2; }
+.lvl-prompted { background: #a9d3bc; color: #1f4d3b; }
+.lvl-acquired { background: #2e6a52; color: #fff; }
+.skill-detail { margin-top: 1rem; border-radius: 12px; background: #f3f5ef; padding: .9rem 1rem; }
+.skill-detail p { margin: .3rem 0 0; color: #5b6b63; font-size: .88rem; }
+.side-stack { display: grid; gap: 1rem; }
+.goal-list { display: grid; gap: .5rem; margin: .8rem 0 1rem; }
+.goal-row { display: flex; gap: .6rem; align-items: flex-start; }
+.goal-row strong { flex: none; min-width: 2.4rem; border-radius: 7px; background: #fbefd9; padding: .2rem .35rem; color: #7a4d07; font-size: .78rem; text-align: center; }
+.goal-row span { font-size: .9rem; }
+.goal-row small { display: block; color: #758178; }
+.assessment-grid { display: grid; gap: 1.2rem; max-height: 58vh; overflow: auto; margin: 1rem 0; padding-right: .3rem; }
+.assessment-row { display: grid; grid-template-columns: 3rem minmax(0, 1fr) auto; align-items: center; gap: .6rem; padding: .35rem 0; border-top: 1px solid #f0eee8; font-size: .9rem; }
+.level-switch { display: flex; border: 1px solid #d7ddd5; border-radius: 9px; overflow: hidden; }
+.level-switch button { border: 0; border-left: 1px solid #d7ddd5; background: #fffefa; padding: .35rem .55rem; color: #5f6b64; font-size: .78rem; }
+.level-switch button:first-child { border-left: 0; }
+.level-switch button.on.l0 { background: #ecebe4; color: #26372f; font-weight: 700; }
+.level-switch button.on.l1 { background: #a9d3bc; color: #1f4d3b; font-weight: 700; }
+.level-switch button.on.l2 { background: #2e6a52; color: #fff; font-weight: 700; }
+.modal-wide-xl { width: min(100%, 860px); max-height: 92vh; }
+.category-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .6rem; margin-bottom: 1.1rem; }
+.category-tile { display: grid; gap: .3rem; border: 1px solid #e0dfd8; border-radius: 12px; background: #fffefa; padding: .75rem; text-align: left; color: #33473a; }
+.category-tile.active { border-color: #2f7a67; box-shadow: 0 0 0 2px #2f7a6733; }
+.category-tile small { color: #758178; }
+.skill-tags { display: flex; flex-wrap: wrap; gap: .3rem; }
+.skill-tag { border-radius: 6px; padding: .12rem .4rem; font-size: .72rem; font-weight: 650; white-space: nowrap; }
+.skill-picker { display: grid; gap: 1rem; max-height: 55vh; overflow: auto; margin-top: 1rem; }
+.skill-picker fieldset { display: grid; gap: .3rem; margin: 0; border: 0; padding: 0; }
+.skill-picker legend { margin-bottom: .3rem; font-weight: 700; }
+.skill-picker label { display: flex; gap: .5rem; align-items: center; font-size: .9rem; }
+.cat-ACADEMIC_READINESS { background: #eef2f8; color: #234a75; }
+.cat-PLAY_SKILLS { background: #fbefd9; color: #7a4d07; }
+.cat-COGNITIVE { background: #f1e4f0; color: #6b2f66; }
+.cat-SENSORY { background: #e6f0ea; color: #1f4d3b; }
+.cat-FINE_MOTOR { background: #fde8e3; color: #8a3a2c; }
+@media (max-width: 1100px) { .skill-layout { grid-template-columns: 1fr; } .category-tiles { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 760px) { .skill-category { grid-template-columns: 1fr; } .category-tiles { grid-template-columns: repeat(2, 1fr); } .heading-actions { flex-wrap: wrap; } }
+.modal-wide-xl .assessment-grid { max-height: 44vh; }
+.modal-wide-xl .dialog-actions { position: sticky; bottom: calc(-1 * clamp(1.4rem, 4vw, 2rem)); margin-bottom: calc(-1 * clamp(1.4rem, 4vw, 2rem)); padding: .9rem 0 clamp(1.4rem, 4vw, 2rem); background: #fffefa; }
+.level-switch button { min-width: 6.6rem; }

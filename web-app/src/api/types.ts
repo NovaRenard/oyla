@@ -192,3 +192,17 @@ export class ApiError extends Error {
     super(body.message);
   }
 }
+
+export type SkillCategoryCode = "ACADEMIC_READINESS" | "PLAY_SKILLS" | "COGNITIVE" | "SENSORY" | "FINE_MOTOR";
+export type SkillLevel = "NOT_ACQUIRED" | "PROMPTED" | "ACQUIRED";
+export type SkillGoalStatus = "ACTIVE" | "ACHIEVED" | "REMOVED";
+export interface Skill { id: string; code: string; title: string; category: SkillCategoryCode; }
+export interface SkillCategory { code: SkillCategoryCode; letter: string; name: string; skills: Skill[]; }
+export interface ExerciseSkills { exerciseId: string; skillIds: string[]; }
+export interface SkillPractice { attempts: number; correct: number; lastPracticedAt?: string; }
+export interface ChildSkill { id: string; code: string; title: string; level?: SkillLevel; previousLevel?: SkillLevel; assessedOn?: string; isGoal: boolean; practice?: SkillPractice; }
+export interface ChildSkillCategory { code: SkillCategoryCode; letter: string; name: string; total: number; acquired: number; prompted: number; acquiredDelta: number; skills: ChildSkill[]; }
+export interface SkillAssessmentSummary { id: string; assessedOn: string; specialistId?: string; specialistName?: string; note?: string; scoredCount: number; createdAt: string; }
+export interface SkillAssessment { summary: SkillAssessmentSummary; scores: Array<{ skillId: string; code: string; level: SkillLevel }>; }
+export interface SkillGoal { id: string; skillId: string; code: string; title: string; category: SkillCategoryCode; status: SkillGoalStatus; createdAt: string; closedAt?: string; }
+export interface ChildSkillProfile { childId: string; categories: ChildSkillCategory[]; lastAssessment?: SkillAssessmentSummary; previousAssessment?: SkillAssessmentSummary; goals: SkillGoal[]; practiceSince: string; }
