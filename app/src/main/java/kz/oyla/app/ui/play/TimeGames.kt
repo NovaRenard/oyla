@@ -78,8 +78,8 @@ fun ClockGame(state: ExerciseUiState, interactive: Boolean, specialistView: Bool
             AnalogClock(hour, minute, Modifier.fillMaxSize())
             for (n in 1..12) {
                 val a = n * PI / 6
-                val x = r + sin(a).toFloat() * r * .74f
-                val y = r - cos(a).toFloat() * r * .74f
+                val x = r + sin(a).toFloat() * r * .64f
+                val y = r - cos(a).toFloat() * r * .64f
                 Box(Modifier.offset((x - 36f).u, (y - 30f).u).size(72.u, 60.u), contentAlignment = Alignment.Center) {
                     Text("$n", color = Play.Ink, fontSize = 40.us, fontWeight = FontWeight.Black)
                 }
@@ -120,7 +120,7 @@ fun AnalogClock(hour: Int, minute: Int, modifier: Modifier = Modifier) {
             val big = i % 5 == 0
             val a = i * PI / 30
             val outer = r * .86f
-            val inner = if (big) r * .77f else r * .82f
+            val inner = if (big) r * .79f else r * .83f
             drawLine(
                 if (big) Play.Ink else Color(0xFF9AA8C0),
                 Offset(c.x + sin(a).toFloat() * inner, c.y - cos(a).toFloat() * inner),

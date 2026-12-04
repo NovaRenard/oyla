@@ -81,6 +81,8 @@ fun DirectionsGame(state: ExerciseUiState, interactive: Boolean, specialistView:
     val links = directionLinks(arrows, cars, connectedOrder, drawn)
     val connected = links.keys
     val usedArrows = links.values.toSet()
+    // A linked arrow takes its car's colour so pairs stay readable even where lines run under other tiles.
+    val arrowColor = links.entries.associate { (carId, arrow) -> arrow to parkingColor(cars.first { it.id == carId }.label) }
     val done = cars.isNotEmpty() && cars.all { it.id in connected }
     var selected by remember(state.sessionExerciseId) { mutableStateOf<Int?>(null) }
     var dragFrom by remember(state.sessionExerciseId) { mutableStateOf<Int?>(null) }
@@ -148,15 +150,15 @@ fun DirectionsGame(state: ExerciseUiState, interactive: Boolean, specialistView:
                     Box(
                         Modifier.fillMaxSize().padding(8.u)
                             .clip(CircleShape)
-                            .background(if (used) Color(0xFFE3F7EA) else Color.White)
-                            .border(if (isSelected) 10.u else 7.u, when { isSelected -> Play.Sun; used -> Play.Grass; else -> Color(0xFF9CC8F0) }, CircleShape)
+                            .background(Color.White)
+                            .border(if (isSelected || used) 10.u else 7.u, when { isSelected -> Play.Sun; used -> arrowColor[i] ?: Play.Grass; else -> Color(0xFF9CC8F0) }, CircleShape)
                             .semantics { contentDescription = "стрелка ${directionSymbol(key)}" }
                             .clickable(interactionSource = null, indication = null, enabled = interactive && !used && !done, role = Role.Button) {
                                 selected = if (selected == i) null else i
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        ArrowTile(arrowDirOf(key), Modifier.fillMaxSize().padding((arrowSide * .14f).u), color = if (used) Play.Grass else Play.Blue)
+                        ArrowTile(arrowDirOf(key), Modifier.fillMaxSize().padding((arrowSide * .14f).u), color = if (used) arrowColor[i] ?: Play.Grass else Play.Blue)
                     }
                     if (used) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
                         Box(Modifier.size(44.u).clip(CircleShape).background(Play.Grass), contentAlignment = Alignment.Center) { CheckGlyph(Modifier.size(30.u)) }

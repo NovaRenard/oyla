@@ -499,7 +499,12 @@ fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTopCar(color: Color, at
         drawRoundRect(Color(0xFFBFE6FF), Offset(w * .2f, h * .2f), Size(w * .6f, h * .16f), CornerRadius(w * .1f))
         drawRoundRect(Color(0xFFBFE6FF), Offset(w * .22f, h * .66f), Size(w * .56f, h * .12f), CornerRadius(w * .1f))
         drawRoundRect(Color.White.copy(alpha = .35f), Offset(w * .22f, h * .4f), Size(w * .56f, h * .22f), CornerRadius(w * .1f))
-        drawCircle(Color(0xFFFFE066), w * .07f, Offset(w * .26f, h * .06f))
-        drawCircle(Color(0xFFFFE066), w * .07f, Offset(w * .74f, h * .06f))
+        // Red tail lights at the back and outlined headlights at the front, so the heading reads on any body colour.
+        drawRoundRect(Color(0xFFE0313B), Offset(w * .18f, h * .9f), Size(w * .16f, h * .05f), CornerRadius(w * .03f))
+        drawRoundRect(Color(0xFFE0313B), Offset(w * .66f, h * .9f), Size(w * .16f, h * .05f), CornerRadius(w * .03f))
+        listOf(.26f, .74f).forEach { x ->
+            drawCircle(Color(0xFF2B2F3A), w * .09f, Offset(w * x, h * .06f))
+            drawCircle(Color(0xFFFFF4A8), w * .065f, Offset(w * x, h * .06f))
+        }
     }
 }
