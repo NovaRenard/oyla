@@ -166,6 +166,32 @@ describe("WHITEBOARD content flow", () => {
   });
 });
 
+describe("generated games content flow", () => {
+  it("creates «Сложи узоры» with a level and an operator and no options", async () => {
+    tokenStore.set("access-token"); let submitted: unknown;
+    vi.stubGlobal("fetch", vi.fn((_: RequestInfo | URL, init?: RequestInit) => {
+      submitted = init?.body ? JSON.parse(String(init.body)) : undefined;
+      return Promise.resolve(json({ id: "grid-1", ownership: "CENTER", activityType: "GRID_MATH", title: "Узоры", instructionText: "Закрась", status: "ACTIVE", options: [], gameConfig: { groupLabels: [], generate: true, level: 2, mathOp: "-" }, templateUsageCount: 0, createdAt: "2026-12-04T00:00:00Z", updatedAt: "2026-12-04T00:00:00Z" }, 201));
+    }));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider><MemoryRouter initialEntries={["/content/exercises/new"]}><Routes><Route path="/content/exercises/new" element={<ExerciseEditorPage />} /><Route path="/content/exercises/:id" element={<div>Сохранено</div>} /></Routes></MemoryRouter></ToastProvider></QueryClientProvider>);
+
+    const type = screen.getByLabelText("Тип упражнения");
+    for (const name of ["Кто выше?", "Который час?", "По порядку", "Куда едет машина?", "Сложи узоры"]) expect(within(type).getByRole("option", { name })).toBeInTheDocument();
+    fireEvent.change(type, { target: { value: "CLOCK" } });
+    expect(screen.queryByLabelText("Действие")).not.toBeInTheDocument();
+    fireEvent.change(type, { target: { value: "GRID_MATH" } });
+    fireEvent.change(screen.getByLabelText("Название"), { target: { value: "Узоры" } });
+    fireEvent.change(screen.getByLabelText("Инструкция"), { target: { value: "Закрась" } });
+    fireEvent.change(screen.getByLabelText("Уровень сложности"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Действие"), { target: { value: "-" } });
+    expect(screen.getByText("Поле 3×3, в первом узоре 3–5 клеток")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() => expect(submitted).toMatchObject({ activityType: "GRID_MATH", gameConfig: { generate: true, level: 2, mathOp: "-" } }));
+    expect((submitted as { options?: unknown }).options).toBeUndefined();
+  });
+});
+
 describe("CRM integration settings", () => {
   it("tests a key before connecting and never renders the saved key", async () => {
     let submitted: unknown;
