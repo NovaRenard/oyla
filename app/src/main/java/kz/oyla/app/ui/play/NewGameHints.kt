@@ -75,6 +75,39 @@ fun newGameHintPlan(state: ExerciseUiState): List<HintStep>? {
                 HintStep.Tap(ArrowsBoard.PALETTE_LEFT + 179f, ArrowsBoard.GO_TOP + 50f)
             )
         }
+        "HEIGHTS" -> {
+            val n = options.size.coerceAtLeast(1)
+            listOf(HintStep.Sweep(HeightsWall.slot(0, n).first, 560f, HeightsWall.slot(n - 1, n).first, 560f))
+        }
+        "CLOCK" -> {
+            val n = options.size.coerceAtLeast(1)
+            val y = ClockFace.BUTTON_TOP + ClockFace.BUTTON_H / 2f
+            listOf(HintStep.Sweep(ClockFace.buttonX(0, n) + ClockFace.BUTTON_W / 2f, y, ClockFace.buttonX(n - 1, n) + ClockFace.BUTTON_W / 2f, y))
+        }
+        "SEQUENCE" -> {
+            val events = sequenceShowOrder(state.sessionExerciseId, options)
+            val n = events.size
+            val first = events.indexOfFirst { it.position == 1 }.takeIf { it >= 0 } ?: return emptyList()
+            val half = SequenceBoard.cardW(n) / 2f
+            listOf(HintStep.Drag(SequenceBoard.x(first, n) + half, SequenceBoard.CARD_TOP + SequenceBoard.CARD_H / 2f,
+                SequenceBoard.x(0, n) + half, SequenceBoard.SLOT_TOP + SequenceBoard.CARD_H / 2f))
+        }
+        "DIRECTIONS" -> {
+            val arrows = config?.groupLabels.orEmpty()
+            val car = directionsCarIndex(options, arrows.firstOrNull()).takeIf { it >= 0 } ?: return emptyList()
+            val (arrowSide, arrowCorners) = DirectionsBoard.arrows(arrows.size)
+            val (carSide, carCorners) = DirectionsBoard.cars(options.size)
+            val a = arrowCorners.firstOrNull() ?: return emptyList()
+            val c = carCorners.getOrNull(car) ?: return emptyList()
+            listOf(HintStep.Drag(a.x + arrowSide / 2f, a.y + arrowSide / 2f, c.x + carSide / 2f, c.y + carSide / 2f))
+        }
+        "GRID_MATH" -> {
+            val n = (config?.gridSize ?: 3).coerceIn(2, 6)
+            val target = gridCellsOf(options, "R").filter { it.isTarget == true }.minByOrNull { it.cellIndex ?: 0 } ?: return emptyList()
+            val corner = GridMathBoard.cell(GridMathBoard.R_LEFT, target.cellIndex ?: 0, n)
+            val half = GridMathBoard.GRID / n / 2f
+            listOf(HintStep.Tap(corner.x + half, corner.y + half))
+        }
         else -> null
     }
 }

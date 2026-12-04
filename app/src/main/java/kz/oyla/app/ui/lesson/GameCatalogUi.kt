@@ -44,25 +44,30 @@ internal fun gameLabel(type: String) = when (type) {
     "MISSING" -> "Что пропало"
     "PARKING" -> "Парковка"
     "ARROWS" -> "Стрелки"
+    "HEIGHTS" -> "Кто выше?"
+    "CLOCK" -> "Который час?"
+    "SEQUENCE" -> "По порядку"
+    "DIRECTIONS" -> "Куда едет машина?"
+    "GRID_MATH" -> "Сложи узоры"
     else -> "Игра"
 }
 
 internal fun gameColor(type: String) = when (type) {
-    "SINGLE_CHOICE", "ODD_ONE" -> Color(0xFF4C9BFF)
-    "REMEMBER", "MEMORY", "PARTS", "MISSING" -> Color(0xFF9B6BFF)
+    "SINGLE_CHOICE", "ODD_ONE", "HEIGHTS", "DIRECTIONS" -> Color(0xFF4C9BFF)
+    "REMEMBER", "MEMORY", "PARTS", "MISSING", "SEQUENCE" -> Color(0xFF9B6BFF)
     "SORT", "SHADOW", "BASKET", "CATEGORY_HOUSE", "PARKING" -> Color(0xFF2EBD8C)
     "WORD_BUILD", "SYLLABLES", "TYPE_WORD", "PHONETICS", "LABEL_SCENE" -> Color(0xFFE8703F)
     "MAZE", "WHITEBOARD", "ARROWS" -> Color(0xFFE8558A)
-    "POP", "COUNT", "MATH", "PAIRS" -> Color(0xFFE58A00)
+    "POP", "COUNT", "MATH", "PAIRS", "CLOCK", "GRID_MATH" -> Color(0xFFE58A00)
     else -> Color(0xFF7A8CFF)
 }
 
 /** Palette sections of the lesson builder, by the skill a game trains. */
 internal val GameGroups: List<Pair<String, List<String>>> = listOf(
-    "Внимание и выбор" to listOf("SINGLE_CHOICE", "ODD_ONE", "SHADOW", "MISSING", "ARROWS"),
-    "Память" to listOf("REMEMBER", "MEMORY", "PARTS"),
+    "Внимание и выбор" to listOf("SINGLE_CHOICE", "ODD_ONE", "SHADOW", "MISSING", "ARROWS", "HEIGHTS", "DIRECTIONS"),
+    "Память" to listOf("REMEMBER", "MEMORY", "PARTS", "SEQUENCE"),
     "Речь и чтение" to listOf("WORD_BUILD", "SYLLABLES", "PHONETICS", "TYPE_WORD", "LABEL_SCENE"),
-    "Счёт" to listOf("COUNT", "MATH", "PAIRS", "POP"),
+    "Счёт" to listOf("COUNT", "MATH", "PAIRS", "CLOCK", "GRID_MATH", "POP"),
     "Руки: перетащить, провести, нарисовать" to listOf("SORT", "BASKET", "CATEGORY_HOUSE", "PARKING", "MAZE", "WHITEBOARD")
 )
 
@@ -85,6 +90,11 @@ private val IconPaths = mapOf(
     "SHADOW" to "M12 3a6 6 0 1 0 0 12a6 6 0 1 0 0-12M6 21h12",
     "MISSING" to "M4 4h7v7H4zM13 13h7v7h-7zM13 4h7v7h-7",
     "ARROWS" to "M4 12h14M14 7l5 5-5 5",
+    "HEIGHTS" to "M3 21h18M6 21v-6M12 21V5M18 21v-10",
+    "DIRECTIONS" to "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 7l3 8-3-2-3 2z",
+    "SEQUENCE" to "M3 9h5v6H3zM16 9h5v6h-5zM9.5 12h5M12.5 10l2 2-2 2",
+    "CLOCK" to "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 7v5l3 2",
+    "GRID_MATH" to "M3 4h7v7H3zM3 7.5h7M6.5 4v7M14 13h7v7h-7zM14 16.5h7M17.5 13v7M14 7.5h7M17.5 4v7M3 16.5h7",
     "REMEMBER" to "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6",
     "MEMORY" to "M4 5h7v9H4zM13 10h7v9h-7z",
     "PARTS" to "M4 4h7v4a2 2 0 1 0 0 4v4H4zM13 4h7v16h-7v-5a2 2 0 1 0 0-4z",
