@@ -1,5 +1,6 @@
 package kz.oyla.server
 
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -83,6 +84,16 @@ class LessonRoutesTest {
         assertEquals(HttpStatusCode.NoContent, client.post("/api/v1/sessions/${created.sessionId}/complete") { bearer(created.sessionToken) }.status)
         assertEquals(HttpStatusCode.NoContent, client.get("/api/v1/device-lessons/current-assignment") { bearer(childTablet.deviceToken) }.status)
         assertEquals(HttpStatusCode.NoContent, client.get("/api/v1/device-lessons/current") { bearer(specialistTablet.deviceToken) }.status)
+
+        // Deleting the people and the child tablet keeps the lesson in the history, still named.
+        assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/children/${child.id}") { bearer(a.accessToken) }.status)
+        assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/specialists/${specialist.id}") { bearer(a.accessToken) }.status)
+        assertEquals(HttpStatusCode.NoContent, client.post("/api/v1/devices/${childTablet.deviceId}/unlink") { bearer(a.accessToken) }.status)
+        assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/devices/${childTablet.deviceId}") { bearer(a.accessToken) }.status)
+        val kept = json.decodeFromString<List<LessonDto>>(client.get("/api/v1/lessons") { bearer(a.accessToken) }.bodyAsText()).single()
+        assertEquals("Алихан", kept.childName)
+        assertEquals("Анна", kept.specialistName)
+        assertEquals(HttpStatusCode.OK, client.get("/api/v1/lessons/${created.sessionId}") { bearer(a.accessToken) }.status)
     }
 
     @Test fun `lesson creation rejects wrong role unavailable and busy child tablets`() = withServer { _, _, clock ->

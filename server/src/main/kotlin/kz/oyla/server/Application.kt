@@ -1,5 +1,10 @@
 package kz.oyla.server
 
+import kz.oyla.server.repository.DatabaseSkillRepository
+import kz.oyla.server.repository.InMemorySkillRepository
+import kz.oyla.server.repository.SkillRepository
+import kz.oyla.server.routes.skillRoutes
+import kz.oyla.server.service.SkillService
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -97,7 +102,8 @@ fun Application.module(
     externalIntegrationRepository: ExternalIntegrationRepository? = null,
     integrationConfig: IntegrationConfig = IntegrationConfig.fromEnvironment(),
     externalCrmClient: ExternalCrmClient? = null,
-    integrationRateLimiter: IntegrationRateLimiter? = null
+    integrationRateLimiter: IntegrationRateLimiter? = null,
+    skillRepository: SkillRepository? = null
 ) {
     val json = Json {
         ignoreUnknownKeys = true
@@ -126,7 +132,9 @@ fun Application.module(
     val urlPolicy = OutboundUrlPolicy(integrationConfig.production, integrationConfig.allowUnsafeDevelopmentOutbound)
     val integrationService = ExternalIntegrationService(saasService, externalIntegrations, CredentialCipher.fromSecret(integrationConfig.credentialEncryptionKey), externalCrmClient ?: SecureExternalCrmClient(urlPolicy), urlPolicy, integrationRateLimiter ?: IntegrationRateLimiter(clock), clock)
     val content = contentRepository ?: if (repository is InMemorySessionRepository) InMemoryContentRepository() else DatabaseContentRepository()
-    val contentService = ContentService(content, tenants, LocalMediaStorage(), clock)
+    val skillStore = skillRepository ?: if (repository is InMemorySessionRepository) InMemorySkillRepository(content) else DatabaseSkillRepository()
+    val contentService = ContentService(content, tenants, LocalMediaStorage(), clock, skills = skillStore)
+    val skillService = SkillService(skillStore, tenants, content, clock)
     val lessonService = LessonService(tenants, repository, exerciseService, contentService, saasConfig, clock = clock)
     val limiter = activationRateLimiter ?: ActivationRateLimiter(clock)
 
@@ -165,6 +173,7 @@ fun Application.module(
         sessionRoutes(sessionService, exerciseService, eventHub, lessonService, contentService)
         sessionWebSocketRoutes(sessionService, exerciseService, whiteboardService, eventHub, json)
         contentRoutes(saasService, contentService)
+        skillRoutes(saasService, skillService)
         saasRoutes(saasService, lessonService, contentService, limiter, integrationService)
     }
 }

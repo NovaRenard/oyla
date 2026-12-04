@@ -156,6 +156,7 @@ class ApiException private constructor(
         fun deviceNotFound() = ApiException(404, "DEVICE_NOT_FOUND", "Устройство не найдено")
         fun childNotFound() = ApiException(404, "CHILD_NOT_FOUND", "Ребёнок не найден")
         fun specialistNotFound() = ApiException(404, "SPECIALIST_NOT_FOUND", "Специалист не найден")
+        fun skillAssessmentNotFound() = ApiException(404, "SKILL_ASSESSMENT_NOT_FOUND", "Оценка не найдена")
         fun integrationNotFound() = ApiException(404, "CRM_INTEGRATION_NOT_FOUND", "CRM-интеграция не настроена")
         fun integrationNotConnected() = ApiException(409, "CRM_INTEGRATION_NOT_CONNECTED", "CRM-интеграция не подключена")
         fun integrationCredentialUnavailable() = ApiException(409, "CRM_CREDENTIAL_UNAVAILABLE", "Сохранённый ключ CRM недоступен. Укажите новый API-ключ")

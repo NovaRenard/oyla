@@ -147,6 +147,49 @@ class PostgresSaasIntegrationTest {
         assertEquals(b.centerId(), queryText("SELECT center_id::text FROM devices WHERE id = '${original.deviceId}'"))
     }
 
+    @Test fun `soft delete keeps history rows and skill map persists assessments and goals`() = runBlocking {
+        val owner = register("Skills", "skills@example.com")
+        val userId = UUID.fromString(owner.user.id); val centerId = UUID.fromString(owner.centerId())
+        val child = service.createChild(userId, centerId, kz.oyla.server.model.dto.CreateChildRequest("Амир"), null)
+        val childId = UUID.fromString(child.id)
+
+        val skills = kz.oyla.server.repository.DatabaseSkillRepository()
+        assertEquals(57, skills.listSkills().size)
+        val oddOne = UUID.fromString(queryText("SELECT id::text FROM content_exercises WHERE ownership = 'SYSTEM' AND activity_type = 'ODD_ONE' LIMIT 1"))
+        val oddOneSkills = skills.exerciseSkills(listOf(oddOne))[oddOne].orEmpty()
+        assertEquals(kz.oyla.server.model.SystemSkillCatalog.skillsByActivityType.getValue(ActivityType.ODD_ONE).map { it.id }.toSet(), oddOneSkills.toSet())
+
+        val (first, second) = skills.listSkills().take(2).map { it.id }
+        val assessment = kz.oyla.server.model.SkillAssessmentRecord(UUID.randomUUID(), centerId, childId, java.time.LocalDate.parse("2026-08-01"), null, userId, "старт", clock.instant(),
+            mapOf(first to kz.oyla.server.model.SkillLevel.ACQUIRED, second to kz.oyla.server.model.SkillLevel.PROMPTED))
+        skills.insertAssessment(assessment)
+        assertEquals(assessment.scores, skills.listAssessments(centerId, childId).single().scores)
+
+        skills.replaceActiveGoals(centerId, childId, listOf(first, second), clock.instant())
+        skills.replaceActiveGoals(centerId, childId, listOf(second), clock.instant())
+        skills.achieveGoals(centerId, childId, listOf(second), clock.instant())
+        val goals = skills.listGoals(centerId, childId).associate { it.skillId to it.status }
+        assertEquals(kz.oyla.server.model.SkillGoalStatus.REMOVED, goals[first])
+        assertEquals(kz.oyla.server.model.SkillGoalStatus.ACHIEVED, goals[second])
+        assertTrue(skills.deleteAssessment(centerId, childId, assessment.id))
+        assertTrue(skills.listAssessments(centerId, childId).isEmpty())
+
+        service.deleteChild(userId, centerId, childId, null)
+        assertNull(repository.findChild(centerId, childId))
+        assertTrue(repository.findChildForHistory(centerId, childId) != null)
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM children WHERE id = '$childId' AND deleted_at IS NOT NULL"))
+
+        val tablet = activate(codeFor(owner, "Tablet").activationCode, "delete-sql-uid")
+        val deviceId = UUID.fromString(tablet.deviceId)
+        assertActivationError("CONFLICT") { service.deleteDevice(userId, centerId, deviceId, null) }
+        service.unlinkDevice(userId, centerId, deviceId, null)
+        service.deleteDevice(userId, centerId, deviceId, null)
+        assertTrue(service.listDevices(userId, centerId, null, null, null).isEmpty())
+        val again = activate(codeFor(owner, "Tablet again").activationCode, "delete-sql-uid")
+        assertEquals(tablet.deviceId, again.deviceId)
+        assertNull(queryText("SELECT deleted_at::text FROM devices WHERE id = '$deviceId'"))
+    }
+
     @Test fun `heartbeat updates last seen and online state`() = runBlocking {
         val owner = register("Heartbeat", "heartbeat-sql@example.com")
         val device = activate(codeFor(owner, "Tablet").activationCode, "heartbeat-sql-uid")

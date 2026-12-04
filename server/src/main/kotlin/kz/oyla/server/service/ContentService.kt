@@ -54,7 +54,9 @@ class ContentService(
     private val storage: MediaStorage,
     private val clock: Clock = Clock.systemUTC(),
     /** Draws the concrete variant of every `generate = true` exercise at snapshot time. */
-    private val random: Random = Random.Default
+    private val random: Random = Random.Default,
+    /** A copy keeps the skills its source trains. */
+    private val skills: kz.oyla.server.repository.SkillRepository? = null
 ) {
     suspend fun listExercises(context: CenterContext, filter: ContentExerciseFilter): List<ContentExerciseDto> = buildList {
         for (exercise in repository.listExercises(context.center.id, filter)) add(exercise.toDto(repository.templateUsageCount(exercise.id)))
@@ -110,7 +112,9 @@ class ContentService(
         val now = clock.instant(); val copiedId = UUID.randomUUID()
         val copied = source.copy(id = copiedId, centerId = context.center.id, ownership = ContentOwnership.CENTER, title = "${source.title} — копия", createdAt = now, updatedAt = now,
             options = source.options.mapIndexed { index, option -> option.copy(id = UUID.randomUUID(), exerciseId = copiedId, sortOrder = index + 1) }, legacyKey = null)
-        repository.insertExercise(copied); audit(context, "EXERCISE_DUPLICATED", "EXERCISE", copiedId, ipAddress)
+        repository.insertExercise(copied)
+        skills?.let { links -> links.exerciseSkills(listOf(source.id))[source.id]?.let { links.replaceExerciseSkills(copiedId, it) } }
+        audit(context, "EXERCISE_DUPLICATED", "EXERCISE", copiedId, ipAddress)
         return copied.toDto(0)
     }
 

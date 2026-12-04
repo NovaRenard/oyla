@@ -1,5 +1,6 @@
 package kz.oyla.server
 
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.patch
@@ -100,6 +101,61 @@ class CatalogRoutesTest {
         assertEquals(listOf("Анна"), deviceSpecialists.map { it.firstName })
         val childDenied = client.get("/api/v1/device-data/children") { bearer(childTablet.deviceToken) }
         assertEquals(HttpStatusCode.Forbidden, childDenied.status)
+    }
+
+    @Test fun `deleted children and specialists disappear from every list`() = withServer { _ ->
+        val a = register("A", "delete-people@example.com")
+        val active = createChild(a.accessToken, "Активный")
+        val archived = createChild(a.accessToken, "Архивный")
+        client.post("/api/v1/children/${archived.id}/archive") { bearer(a.accessToken) }
+        val specialist = createSpecialist(a.accessToken, "Анна", "Логопед")
+
+        assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/children/${archived.id}") { bearer(a.accessToken) }.status)
+        assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/children/${active.id}") { bearer(a.accessToken) }.status)
+        assertTrue(children(a.accessToken, "ALL").isEmpty())
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/children/${active.id}") { bearer(a.accessToken) }.status)
+        assertEquals(HttpStatusCode.NotFound, client.delete("/api/v1/children/${active.id}") { bearer(a.accessToken) }.status)
+        assertEquals(HttpStatusCode.NotFound, client.post("/api/v1/children/${archived.id}/restore") { bearer(a.accessToken) }.status)
+
+        assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/specialists/${specialist.id}") { bearer(a.accessToken) }.status)
+        assertTrue(specialists(a.accessToken, "ALL").isEmpty())
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/specialists/${specialist.id}") { bearer(a.accessToken) }.status)
+    }
+
+    @Test fun `another center cannot delete a child`() = withServer { _ ->
+        val a = register("A", "delete-owner-a@example.com")
+        val b = register("B", "delete-owner-b@example.com")
+        val child = createChild(a.accessToken, "Алихан")
+        assertEquals(HttpStatusCode.NotFound, client.delete("/api/v1/children/${child.id}") { bearer(b.accessToken) }.status)
+        assertEquals(1, children(a.accessToken).size)
+    }
+
+    @Test fun `only an unlinked or blocked tablet can be deleted and it can be connected again`() = withServer { _ ->
+        val a = register("A", "delete-device@example.com")
+        val tablet = activate(createCode(a.accessToken, "Кабинет 1", DeviceRole.CHILD).activationCode, "delete-device-uid")
+        val deviceId = json.decodeFromString<List<kz.oyla.server.model.dto.DeviceDto>>(client.get("/api/v1/devices") { bearer(a.accessToken) }.bodyAsText()).single().id
+
+        val activeDelete = client.delete("/api/v1/devices/$deviceId") { bearer(a.accessToken) }
+        assertEquals(HttpStatusCode.Conflict, activeDelete.status)
+
+        assertEquals(HttpStatusCode.NoContent, client.post("/api/v1/devices/$deviceId/unlink") { bearer(a.accessToken) }.status)
+        assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/devices/$deviceId") { bearer(a.accessToken) }.status)
+        assertTrue(json.decodeFromString<List<kz.oyla.server.model.dto.DeviceDto>>(client.get("/api/v1/devices") { bearer(a.accessToken) }.bodyAsText()).isEmpty())
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/devices/$deviceId") { bearer(a.accessToken) }.status)
+        assertTrue(client.get("/api/v1/device-auth/me") { bearer(tablet.deviceToken) }.status in setOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden))
+
+        activate(createCode(a.accessToken, "Кабинет 1 снова", DeviceRole.CHILD).activationCode, "delete-device-uid")
+        val devices = json.decodeFromString<List<kz.oyla.server.model.dto.DeviceDto>>(client.get("/api/v1/devices") { bearer(a.accessToken) }.bodyAsText())
+        assertEquals(listOf("Кабинет 1 снова"), devices.map { it.name })
+    }
+
+    @Test fun `a blocked tablet can be deleted`() = withServer { _ ->
+        val a = register("A", "delete-blocked@example.com")
+        activate(createCode(a.accessToken, "Домашний", DeviceRole.CHILD).activationCode, "delete-blocked-uid")
+        val deviceId = json.decodeFromString<List<kz.oyla.server.model.dto.DeviceDto>>(client.get("/api/v1/devices") { bearer(a.accessToken) }.bodyAsText()).single().id
+        assertEquals(HttpStatusCode.OK, client.patch("/api/v1/devices/$deviceId") { bearer(a.accessToken); jsonBody("""{"status":"BLOCKED"}""") }.status)
+        assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/devices/$deviceId") { bearer(a.accessToken) }.status)
+        assertTrue(json.decodeFromString<List<kz.oyla.server.model.dto.DeviceDto>>(client.get("/api/v1/devices") { bearer(a.accessToken) }.bodyAsText()).isEmpty())
     }
 
     private fun withServer(block: suspend ApplicationTestBuilder.(InMemorySaasRepository) -> Unit) = testApplication {

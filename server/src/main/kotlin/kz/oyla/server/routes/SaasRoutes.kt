@@ -106,6 +106,9 @@ fun Route.saasRoutes(service: SaasService, lessons: LessonService, content: Cont
             patch("/{deviceId}") {
                 val principal = call.webPrincipal(); call.respond(service.updateDevice(principal.userId, principal.activeCenterId, call.uuidParameter("deviceId"), call.receive<UpdateDeviceRequest>(), call.clientIp()))
             }
+            delete("/{deviceId}") {
+                val principal = call.webPrincipal(); service.deleteDevice(principal.userId, principal.activeCenterId, call.uuidParameter("deviceId"), call.clientIp()); call.respond(HttpStatusCode.NoContent)
+            }
             post("/{deviceId}/unlink") {
                 val principal = call.webPrincipal(); service.unlinkDevice(principal.userId, principal.activeCenterId, call.uuidParameter("deviceId"), call.clientIp()); call.respond(HttpStatusCode.NoContent)
             }
@@ -125,6 +128,9 @@ fun Route.saasRoutes(service: SaasService, lessons: LessonService, content: Cont
             }
             patch("/{childId}") {
                 val principal = call.webPrincipal(); call.respond(service.updateChild(principal.userId, principal.activeCenterId, call.uuidParameter("childId"), call.receive<UpdateChildRequest>(), call.clientIp()))
+            }
+            delete("/{childId}") {
+                val principal = call.webPrincipal(); service.deleteChild(principal.userId, principal.activeCenterId, call.uuidParameter("childId"), call.clientIp()); call.respond(HttpStatusCode.NoContent)
             }
             post("/{childId}/archive") {
                 val principal = call.webPrincipal(); call.respond(service.archiveChild(principal.userId, principal.activeCenterId, call.uuidParameter("childId"), false, call.clientIp()))
@@ -181,6 +187,9 @@ fun Route.saasRoutes(service: SaasService, lessons: LessonService, content: Cont
             }
             patch("/{specialistId}") {
                 val principal = call.webPrincipal(); call.respond(service.updateSpecialist(principal.userId, principal.activeCenterId, call.uuidParameter("specialistId"), call.receive<UpdateSpecialistRequest>(), call.clientIp()))
+            }
+            delete("/{specialistId}") {
+                val principal = call.webPrincipal(); service.deleteSpecialist(principal.userId, principal.activeCenterId, call.uuidParameter("specialistId"), call.clientIp()); call.respond(HttpStatusCode.NoContent)
             }
             post("/{specialistId}/archive") {
                 val principal = call.webPrincipal(); call.respond(service.archiveSpecialist(principal.userId, principal.activeCenterId, call.uuidParameter("specialistId"), false, call.clientIp()))

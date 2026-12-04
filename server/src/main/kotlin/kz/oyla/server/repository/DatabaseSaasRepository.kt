@@ -213,7 +213,7 @@ class DatabaseSaasRepository : SaasRepository {
     }
 
     override suspend fun listDevices(centerId: UUID, filter: DeviceListFilter): List<DeviceRecord> = database {
-        val clauses = mutableListOf("center_id = ?")
+        val clauses = mutableListOf("center_id = ?", "deleted_at IS NULL")
         if (filter.role != null) clauses += "role = ?"
         if (filter.status != null) clauses += "status = ?"
         if (filter.isOnline == true) clauses += "last_seen_at >= ?"
@@ -228,7 +228,7 @@ class DatabaseSaasRepository : SaasRepository {
         }
     }
     override suspend fun findDevice(centerId: UUID, id: UUID): DeviceRecord? = database {
-        connection.findDevice("SELECT * FROM devices WHERE center_id = ? AND id = ?") { setObject(1, centerId); setObject(2, id) }
+        connection.findDevice("SELECT * FROM devices WHERE center_id = ? AND id = ? AND deleted_at IS NULL") { setObject(1, centerId); setObject(2, id) }
     }
     override suspend fun findDeviceByTokenHash(tokenHash: String): DeviceRecord? = database {
         connection.findDevice("SELECT * FROM devices WHERE token_hash = ?") { setString(1, tokenHash) }
@@ -257,13 +257,24 @@ class DatabaseSaasRepository : SaasRepository {
         }
     }
     override suspend fun unlinkDevice(centerId: UUID, id: UUID, now: Instant, audit: AuditLogRecord): DeviceRecord? = database {
-        val device = connection.findDevice("SELECT * FROM devices WHERE center_id = ? AND id = ? FOR UPDATE") {
+        val device = connection.findDevice("SELECT * FROM devices WHERE center_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE") {
             setObject(1, centerId); setObject(2, id)
         } ?: return@database null
         val updated = device.copy(status = DeviceStatus.UNLINKED, tokenRevokedAt = now, updatedAt = now)
         if (!updateDeviceInTransaction(updated)) return@database null
         insertAudit(audit)
         updated
+    }
+    override suspend fun deleteDevice(centerId: UUID, id: UUID, now: Instant, audit: AuditLogRecord): Boolean = database {
+        val deleted = connection.prepareStatement(
+            """UPDATE devices SET status = 'UNLINKED', token_revoked_at = COALESCE(token_revoked_at, ?), updated_at = ?, deleted_at = ?
+               WHERE center_id = ? AND id = ? AND deleted_at IS NULL AND status IN ('UNLINKED', 'BLOCKED')"""
+        ).use { statement ->
+            statement.setInstant(1, now); statement.setInstant(2, now); statement.setInstant(3, now); statement.setObject(4, centerId); statement.setObject(5, id)
+            statement.executeUpdate() == 1
+        }
+        if (deleted) insertAudit(audit)
+        deleted
     }
     override suspend fun heartbeatDevice(id: UUID, appVersion: String?, androidVersion: String?, model: String?, now: Instant): DeviceRecord? = database {
         val current = connection.findDevice("SELECT * FROM devices WHERE id = ? FOR UPDATE") { setObject(1, id) } ?: return@database null
@@ -285,7 +296,7 @@ class DatabaseSaasRepository : SaasRepository {
     }
 
     override suspend fun listChildren(centerId: UUID, filter: ChildListFilter): List<ChildRecord> = database {
-        val clauses = mutableListOf("center_id = ?")
+        val clauses = mutableListOf("center_id = ?", "deleted_at IS NULL")
         if (filter.status != null) clauses += "status = ?"
         if (!filter.search.isNullOrBlank()) clauses += "(first_name ILIKE ? OR COALESCE(last_name, '') ILIKE ?)"
         connection.prepareStatement("SELECT * FROM children WHERE ${clauses.joinToString(" AND ")} ORDER BY first_name, last_name NULLS LAST, id").use { statement ->
@@ -297,18 +308,39 @@ class DatabaseSaasRepository : SaasRepository {
     }
 
     override suspend fun findChild(centerId: UUID, id: UUID): ChildRecord? = database {
-        connection.findChild("SELECT * FROM children WHERE center_id = ? AND id = ?") { setObject(1, centerId); setObject(2, id) }
+        connection.findChild("SELECT * FROM children WHERE center_id = ? AND id = ? AND deleted_at IS NULL") { setObject(1, centerId); setObject(2, id) }
     }
 
     override suspend fun updateChild(record: ChildRecord): Boolean = database {
         connection.prepareStatement(
             """UPDATE children SET first_name = ?, last_name = ?, birth_date = ?, status = ?, updated_at = ?
-               WHERE id = ? AND center_id = ?"""
+               WHERE id = ? AND center_id = ? AND deleted_at IS NULL"""
         ).use { statement ->
             statement.setString(1, record.firstName); statement.setString(2, record.lastName); statement.setObject(3, record.birthDate)
             statement.setString(4, record.status.name); statement.setInstant(5, record.updatedAt); statement.setObject(6, record.id); statement.setObject(7, record.centerId)
             statement.executeUpdate() == 1
         }
+    }
+
+    override suspend fun isChildInActiveLesson(childId: UUID): Boolean = database {
+        connection.prepareStatement(
+            """SELECT 1 FROM lesson_participants p JOIN sessions s ON s.id = p.session_id
+               WHERE p.child_id = ? AND s.status IN ('WAITING_FOR_CHILD', 'READY') LIMIT 1"""
+        ).use { statement -> statement.setObject(1, childId); statement.executeQuery().use(ResultSet::next) }
+    }
+
+    override suspend fun deleteChild(centerId: UUID, id: UUID, now: Instant, audit: AuditLogRecord): Boolean = database {
+        val deleted = connection.prepareStatement("UPDATE children SET deleted_at = ?, updated_at = ? WHERE center_id = ? AND id = ? AND deleted_at IS NULL").use { statement ->
+            statement.setInstant(1, now); statement.setInstant(2, now); statement.setObject(3, centerId); statement.setObject(4, id); statement.executeUpdate() == 1
+        }
+        if (deleted) {
+            // The CRM record becomes importable again instead of pointing at a hidden profile.
+            connection.prepareStatement("DELETE FROM external_entity_links WHERE center_id = ? AND entity_type = 'CHILD' AND local_entity_id = ?").use { statement ->
+                statement.setObject(1, centerId); statement.setObject(2, id); statement.executeUpdate()
+            }
+            insertAudit(audit)
+        }
+        deleted
     }
 
     override suspend fun createSpecialist(record: SpecialistRecord): SpecialistRecord = database {
@@ -324,7 +356,7 @@ class DatabaseSaasRepository : SaasRepository {
     }
 
     override suspend fun listSpecialists(centerId: UUID, filter: SpecialistListFilter): List<SpecialistRecord> = database {
-        val clauses = mutableListOf("center_id = ?")
+        val clauses = mutableListOf("center_id = ?", "deleted_at IS NULL")
         if (filter.status != null) clauses += "status = ?"
         if (!filter.search.isNullOrBlank()) clauses += "(first_name ILIKE ? OR COALESCE(last_name, '') ILIKE ? OR COALESCE(specialization, '') ILIKE ?)"
         connection.prepareStatement("SELECT * FROM specialists WHERE ${clauses.joinToString(" AND ")} ORDER BY first_name, last_name NULLS LAST, id").use { statement ->
@@ -336,19 +368,43 @@ class DatabaseSaasRepository : SaasRepository {
     }
 
     override suspend fun findSpecialist(centerId: UUID, id: UUID): SpecialistRecord? = database {
-        connection.findSpecialist("SELECT * FROM specialists WHERE center_id = ? AND id = ?") { setObject(1, centerId); setObject(2, id) }
+        connection.findSpecialist("SELECT * FROM specialists WHERE center_id = ? AND id = ? AND deleted_at IS NULL") { setObject(1, centerId); setObject(2, id) }
     }
 
     override suspend fun updateSpecialist(record: SpecialistRecord): Boolean = database {
         connection.prepareStatement(
             """UPDATE specialists SET first_name = ?, last_name = ?, specialization = ?, status = ?, updated_at = ?
-               WHERE id = ? AND center_id = ?"""
+               WHERE id = ? AND center_id = ? AND deleted_at IS NULL"""
         ).use { statement ->
             statement.setString(1, record.firstName); statement.setString(2, record.lastName); statement.setString(3, record.specialization)
             statement.setString(4, record.status.name); statement.setInstant(5, record.updatedAt); statement.setObject(6, record.id); statement.setObject(7, record.centerId)
             statement.executeUpdate() == 1
         }
     }
+    override suspend fun isSpecialistInActiveLesson(specialistId: UUID): Boolean = database {
+        connection.prepareStatement("SELECT 1 FROM sessions WHERE specialist_id = ? AND status IN ('WAITING_FOR_CHILD', 'READY') LIMIT 1").use { statement ->
+            statement.setObject(1, specialistId); statement.executeQuery().use(ResultSet::next)
+        }
+    }
+
+    override suspend fun deleteSpecialist(centerId: UUID, id: UUID, now: Instant, audit: AuditLogRecord): Boolean = database {
+        val deleted = connection.prepareStatement("UPDATE specialists SET deleted_at = ?, updated_at = ? WHERE center_id = ? AND id = ? AND deleted_at IS NULL").use { statement ->
+            statement.setInstant(1, now); statement.setInstant(2, now); statement.setObject(3, centerId); statement.setObject(4, id); statement.executeUpdate() == 1
+        }
+        if (deleted) insertAudit(audit)
+        deleted
+    }
+
+    override suspend fun findChildForHistory(centerId: UUID, id: UUID): ChildRecord? = database {
+        connection.findChild("SELECT * FROM children WHERE center_id = ? AND id = ?") { setObject(1, centerId); setObject(2, id) }
+    }
+    override suspend fun findSpecialistForHistory(centerId: UUID, id: UUID): SpecialistRecord? = database {
+        connection.findSpecialist("SELECT * FROM specialists WHERE center_id = ? AND id = ?") { setObject(1, centerId); setObject(2, id) }
+    }
+    override suspend fun findDeviceForHistory(centerId: UUID, id: UUID): DeviceRecord? = database {
+        connection.findDevice("SELECT * FROM devices WHERE center_id = ? AND id = ?") { setObject(1, centerId); setObject(2, id) }
+    }
+
     override suspend fun recordAudit(record: AuditLogRecord) = database { insertAudit(record) }
 
     private fun insertRefreshToken(token: RefreshTokenRecord) {
@@ -370,7 +426,7 @@ class DatabaseSaasRepository : SaasRepository {
     private fun replaceActivatedDevice(device: DeviceRecord) {
         connection.prepareStatement(
             """UPDATE devices SET center_id = ?, name = ?, role = ?, status = ?, token_hash = ?, token_revoked_at = ?,
-               app_version = ?, android_version = ?, model = ?, last_seen_at = ?, activated_at = ?, updated_at = ? WHERE id = ?"""
+               app_version = ?, android_version = ?, model = ?, last_seen_at = ?, activated_at = ?, updated_at = ?, deleted_at = NULL WHERE id = ?"""
         ).use { statement ->
             statement.setObject(1, device.centerId); statement.setString(2, device.name); statement.setString(3, device.role.name); statement.setString(4, device.status.name)
             statement.setString(5, device.tokenHash); statement.setInstant(6, device.tokenRevokedAt); statement.setString(7, device.appVersion); statement.setString(8, device.androidVersion)

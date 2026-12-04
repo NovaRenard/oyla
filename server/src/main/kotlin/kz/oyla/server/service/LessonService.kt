@@ -141,8 +141,8 @@ class LessonService(
     suspend fun detailsForWeb(context: CenterContext, sessionId: UUID): LessonDetailsDto {
         val record = sessions.getManagedLesson(context.center.id, sessionId) ?: throw ApiException.notFound("Занятие не найдено")
         val lesson = lessonDto(context.center.id, record.lesson)
-        val specialistDevice = tenants.findDevice(context.center.id, checkNotNull(record.lesson.session.specialistDeviceUuid)) ?: throw ApiException.notFound("Планшет не найден")
-        val childDevice = tenants.findDevice(context.center.id, record.lesson.participant.deviceId) ?: throw ApiException.notFound("Планшет не найден")
+        val specialistDevice = tenants.findDeviceForHistory(context.center.id, checkNotNull(record.lesson.session.specialistDeviceUuid)) ?: throw ApiException.notFound("Планшет не найден")
+        val childDevice = tenants.findDeviceForHistory(context.center.id, record.lesson.participant.deviceId) ?: throw ApiException.notFound("Планшет не найден")
         return LessonDetailsDto(lesson, specialistDevice.id.toString(), specialistDevice.name, childDevice.id.toString(), childDevice.name,
             record.exercises.map { LessonExerciseDto(it.position, it.exerciseId, it.instructionText, it.status, it.attemptCount, it.incorrectAttempts, it.timeToCorrectMs, it.activityType, it.durationMs, it.strokeCount, it.childStrokeCount, it.specialistStrokeCount) })
     }
@@ -172,8 +172,8 @@ class LessonService(
         return device
     }
     private suspend fun lessonDto(centerId: UUID, record: ManagedLessonRecord): LessonDto {
-        val specialist = tenants.findSpecialist(centerId, checkNotNull(record.session.specialistId)) ?: throw ApiException.notFound("Специалист не найден")
-        val child = tenants.findChild(centerId, record.participant.childId) ?: throw ApiException.notFound("Ребёнок не найден")
+        val specialist = tenants.findSpecialistForHistory(centerId, checkNotNull(record.session.specialistId)) ?: throw ApiException.notFound("Специалист не найден")
+        val child = tenants.findChildForHistory(centerId, record.participant.childId) ?: throw ApiException.notFound("Ребёнок не найден")
         val started = checkNotNull(record.session.startedAt)
         val duration = record.session.completedAt?.let { Duration.between(started, it).toMillis().coerceAtLeast(0) }
         return LessonDto(record.session.id.toString(), child.id.toString(), child.fullName(), specialist.id.toString(), specialist.fullName(), record.session.status, started.toString(), record.session.completedAt?.toString(), duration, record.exerciseCount, record.session.templateNameSnapshot)

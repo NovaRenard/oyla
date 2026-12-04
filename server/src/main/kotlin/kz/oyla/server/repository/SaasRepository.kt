@@ -82,17 +82,29 @@ interface SaasRepository {
     suspend fun isDeviceInActiveSession(deviceId: UUID): Boolean
     suspend fun updateDevice(record: DeviceRecord): Boolean
     suspend fun unlinkDevice(centerId: UUID, id: UUID, now: Instant, audit: AuditLogRecord): DeviceRecord?
+    /** Hides an UNLINKED or BLOCKED tablet for good; its token stays revoked. It can still be activated again with a new code. */
+    suspend fun deleteDevice(centerId: UUID, id: UUID, now: Instant, audit: AuditLogRecord): Boolean
     suspend fun heartbeatDevice(id: UUID, appVersion: String?, androidVersion: String?, model: String?, now: Instant): DeviceRecord?
 
     suspend fun createChild(record: ChildRecord): ChildRecord
     suspend fun listChildren(centerId: UUID, filter: ChildListFilter): List<ChildRecord>
     suspend fun findChild(centerId: UUID, id: UUID): ChildRecord?
     suspend fun updateChild(record: ChildRecord): Boolean
+    suspend fun isChildInActiveLesson(childId: UUID): Boolean
+    /** Hides the child for good and forgets its CRM link; lesson history is kept. */
+    suspend fun deleteChild(centerId: UUID, id: UUID, now: Instant, audit: AuditLogRecord): Boolean
 
     suspend fun createSpecialist(record: SpecialistRecord): SpecialistRecord
     suspend fun listSpecialists(centerId: UUID, filter: SpecialistListFilter): List<SpecialistRecord>
     suspend fun findSpecialist(centerId: UUID, id: UUID): SpecialistRecord?
     suspend fun updateSpecialist(record: SpecialistRecord): Boolean
+    suspend fun isSpecialistInActiveLesson(specialistId: UUID): Boolean
+    suspend fun deleteSpecialist(centerId: UUID, id: UUID, now: Instant, audit: AuditLogRecord): Boolean
+
+    /** Lesson history keeps showing deleted children, specialists and tablets by name. */
+    suspend fun findChildForHistory(centerId: UUID, id: UUID): ChildRecord?
+    suspend fun findSpecialistForHistory(centerId: UUID, id: UUID): SpecialistRecord?
+    suspend fun findDeviceForHistory(centerId: UUID, id: UUID): DeviceRecord?
 
     suspend fun recordAudit(record: AuditLogRecord)
 }

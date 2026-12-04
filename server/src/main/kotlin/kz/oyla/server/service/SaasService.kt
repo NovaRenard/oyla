@@ -299,6 +299,16 @@ class SaasService(
         repository.unlinkDevice(context.center.id, deviceId, now, audit) ?: throw ApiException.deviceNotFound()
     }
 
+    /** Removes an unlinked or blocked tablet from the centre's list. An active tablet must be unlinked first. */
+    suspend fun deleteDevice(userId: UUID, centerId: UUID?, deviceId: UUID, ipAddress: String?) {
+        val context = requireCenterContext(userId, centerId, setOf(MembershipRole.OWNER, MembershipRole.ADMIN))
+        val current = repository.findDevice(context.center.id, deviceId) ?: throw ApiException.deviceNotFound()
+        if (current.status == DeviceStatus.ACTIVE) throw ApiException.conflict("Сначала отвяжите или заблокируйте планшет")
+        val now = clock.instant()
+        val audit = AuditLogRecord(UUID.randomUUID(), context.center.id, AuditActorType.USER, context.user.id, "DEVICE_DELETED", "DEVICE", deviceId, "{}", ipAddress, now)
+        if (!repository.deleteDevice(context.center.id, deviceId, now, audit)) throw ApiException.deviceNotFound()
+    }
+
     suspend fun activateDevice(request: ActivateDeviceRequest, ipAddress: String?): ActivateDeviceResponse {
         val code = secrets.normalizeActivationCode(request.activationCode)
         val uid = request.deviceUid.trim()
@@ -399,6 +409,16 @@ class SaasService(
         return updated.toDto(externalIntegrations?.childSource(context.center.id, childId))
     }
 
+    /** Hides the child for good. Lesson history stays; a CRM child can be imported again. */
+    suspend fun deleteChild(userId: UUID, centerId: UUID?, childId: UUID, ipAddress: String?) {
+        val context = requireCenterContext(userId, centerId, managementRoles)
+        repository.findChild(context.center.id, childId) ?: throw ApiException.childNotFound()
+        if (repository.isChildInActiveLesson(childId)) throw ApiException.conflict("Ребёнок сейчас на занятии. Удалить можно после его завершения")
+        val now = clock.instant()
+        val audit = AuditLogRecord(UUID.randomUUID(), context.center.id, AuditActorType.USER, context.user.id, "CHILD_DELETED", "CHILD", childId, "{}", ipAddress, now)
+        if (!repository.deleteChild(context.center.id, childId, now, audit)) throw ApiException.childNotFound()
+    }
+
     suspend fun listSpecialists(userId: UUID, centerId: UUID?, status: String?, search: String?): List<SpecialistDto> {
         val context = requireCenterContext(userId, centerId)
         return repository.listSpecialists(context.center.id, SpecialistListFilter(parseSpecialistStatus(status), cleanSearch(search))).map { it.toDto() }
@@ -442,6 +462,15 @@ class SaasService(
         if (!repository.updateSpecialist(updated)) throw ApiException.specialistNotFound()
         audit(context, if (restore) "SPECIALIST_RESTORED" else "SPECIALIST_ARCHIVED", "SPECIALIST", updated.id, ipAddress, now)
         return updated.toDto()
+    }
+
+    suspend fun deleteSpecialist(userId: UUID, centerId: UUID?, specialistId: UUID, ipAddress: String?) {
+        val context = requireCenterContext(userId, centerId, managementRoles)
+        repository.findSpecialist(context.center.id, specialistId) ?: throw ApiException.specialistNotFound()
+        if (repository.isSpecialistInActiveLesson(specialistId)) throw ApiException.conflict("Специалист сейчас ведёт занятие. Удалить можно после его завершения")
+        val now = clock.instant()
+        val audit = AuditLogRecord(UUID.randomUUID(), context.center.id, AuditActorType.USER, context.user.id, "SPECIALIST_DELETED", "SPECIALIST", specialistId, "{}", ipAddress, now)
+        if (!repository.deleteSpecialist(context.center.id, specialistId, now, audit)) throw ApiException.specialistNotFound()
     }
 
     suspend fun deviceChildren(device: DeviceRecord): List<ChildDto> {
