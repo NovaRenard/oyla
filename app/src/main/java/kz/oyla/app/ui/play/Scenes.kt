@@ -50,6 +50,11 @@ fun sceneFor(activityType: String?): SceneKind = when (activityType) {
     "MISSING" -> SceneKind.PINK
     "PARKING" -> SceneKind.TOWN
     "ARROWS" -> SceneKind.MINT
+    "HEIGHTS" -> SceneKind.MINT
+    "CLOCK" -> SceneKind.CREAM
+    "SEQUENCE" -> SceneKind.PEACH
+    "DIRECTIONS" -> SceneKind.TOWN
+    "GRID_MATH" -> SceneKind.PAPER
     else -> SceneKind.SKY
 }
 

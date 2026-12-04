@@ -381,7 +381,8 @@ class ChildSessionViewModel(
 /** Activity types whose child moves are judged locally and streamed to the server. */
 internal val MULTI_STEP_TYPES = setOf(
     "MEMORY", "SORT", "WORD_BUILD", "MAZE", "POP", "SHADOW",
-    "TYPE_WORD", "PHONETICS", "LABEL_SCENE", "BASKET", "CATEGORY_HOUSE", "MISSING", "PARKING", "ARROWS"
+    "TYPE_WORD", "PHONETICS", "LABEL_SCENE", "BASKET", "CATEGORY_HOUSE", "MISSING", "PARKING", "ARROWS",
+    "HEIGHTS", "SEQUENCE", "DIRECTIONS", "GRID_MATH"
 )
 
 class ChildSessionViewModelFactory(

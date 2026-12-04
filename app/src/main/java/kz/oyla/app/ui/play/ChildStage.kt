@@ -80,6 +80,11 @@ fun ExerciseStage(
                 "MISSING" -> MissingGame(state, interactive, specialistView, mediaToken, onMove)
                 "PARKING" -> ParkingGame(state, interactive, specialistView, onMove)
                 "ARROWS" -> ArrowsGame(state, interactive, specialistView, onMove)
+                "HEIGHTS" -> HeightsGame(state, interactive, specialistView, onMove)
+                "CLOCK" -> ClockGame(state, interactive, specialistView, onChoice)
+                "SEQUENCE" -> SequenceGame(state, interactive, specialistView, mediaToken, onMove)
+                "DIRECTIONS" -> DirectionsGame(state, interactive, specialistView, onMove)
+                "GRID_MATH" -> GridMathGame(state, interactive, specialistView, onMove)
                 else -> ChoiceGame(state, interactive, specialistView, mediaToken, onChoice)
             }
             if (!specialistView) {
@@ -123,7 +128,8 @@ fun ExerciseStage(
 /** Games on light scenes: their progress beads need a light backing. */
 private val LightSceneTypes = setOf(
     "REMEMBER", "WORD_BUILD", "SORT", "WHITEBOARD", "ODD_ONE", "MAZE", "SYLLABLES", "SHADOW", "COUNT",
-    "MATH", "PAIRS", "PARTS", "TYPE_WORD", "PHONETICS", "LABEL_SCENE", "BASKET", "CATEGORY_HOUSE", "MISSING", "PARKING", "ARROWS"
+    "MATH", "PAIRS", "PARTS", "TYPE_WORD", "PHONETICS", "LABEL_SCENE", "BASKET", "CATEGORY_HOUSE", "MISSING", "PARKING", "ARROWS",
+    "HEIGHTS", "CLOCK", "SEQUENCE", "DIRECTIONS", "GRID_MATH"
 )
 
 private fun bubbleText(state: ExerciseUiState): String {

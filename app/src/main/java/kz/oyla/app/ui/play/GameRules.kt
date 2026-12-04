@@ -144,7 +144,147 @@ fun remainingCandies(candies: List<ExerciseOptionUiModel>, collected: Set<String
 fun arrowsStartCell(candies: List<ExerciseOptionUiModel>, collected: Set<String>, startCell: Int): Int =
     candies.sortedBy { it.position }.lastOrNull { it.id in collected }?.cellIndex ?: startCell
 
+/* ---------- HEIGHTS ---------- */
+
+const val HEIGHT_LOW = "LOW"
+const val HEIGHT_HIGH = "HIGH"
+
+/** The child who answers [question]: the shortest for LOW, the tallest for HIGH (height = `sequenceIndex`). */
+fun heightsAnswer(children: List<ExerciseOptionUiModel>, question: String): ExerciseOptionUiModel? {
+    val measured = children.filter { it.sequenceIndex != null }
+    return when (question) {
+        HEIGHT_LOW -> measured.minByOrNull { it.sequenceIndex!! }
+        HEIGHT_HIGH -> measured.maxByOrNull { it.sequenceIndex!! }
+        else -> null
+    }
+}
+
+/** Questions already answered right: their answer child is among [done]. */
+fun heightsAnswered(questions: List<String>, children: List<ExerciseOptionUiModel>, done: Set<String>): List<String> =
+    questions.filter { q -> heightsAnswer(children, q)?.id?.let { it in done } == true }
+
+/** The question being asked now (the first one not answered yet), or null when all are answered. */
+fun heightsCurrentQuestion(questions: List<String>, children: List<ExerciseOptionUiModel>, done: Set<String>): String? =
+    questions.firstOrNull { q -> heightsAnswer(children, q)?.id?.let { it !in done } ?: false }
+
+/** Tapping [child] answers [question] right when the question is asked and the child is its answer. */
+fun heightsAccepted(
+    child: ExerciseOptionUiModel, question: String, questions: List<String>, children: List<ExerciseOptionUiModel>, done: Set<String>
+): Boolean = question in questions && child.id !in done && heightsAnswer(children, question)?.id == child.id
+
+/* ---------- CLOCK ---------- */
+
+/** Hour and minute hand angles in degrees, clockwise from 12. */
+fun clockHandDegrees(hour: Int, minute: Int): Pair<Float, Float> {
+    val m = minute.coerceIn(0, 59)
+    return ((hour % 12 + m / 60f) * 30f) to (m * 6f)
+}
+
+/* ---------- SEQUENCE ---------- */
+
+/** The event goes into slot [slot] (1-based) when that is its place in the day and it is not placed yet. */
+fun sequenceAccepted(event: ExerciseOptionUiModel, slot: Int, done: Set<String>): Boolean = event.id !in done && event.position == slot
+
+/**
+ * Order of the cards on top: stable per task and never already the right order (the client
+ * receives the events sorted by their place, so it mixes them itself).
+ */
+fun sequenceShowOrder(seed: String?, events: List<ExerciseOptionUiModel>): List<ExerciseOptionUiModel> {
+    var order = events.shuffled(Random((seed ?: "").hashCode() + 101))
+    val right = events.sortedBy { it.position }.map { it.id }
+    if (order.size > 1 && order.map { it.id } == right) order = order.drop(1) + order.first()
+    return order
+}
+
+enum class DayPart { MORNING, DAY, EVENING, NIGHT }
+
+/** Part of the day of a "HH:MM" time: before 10:00 morning, before 17:00 day, before 20:00 evening, else night. */
+fun dayPartOf(time: String?): DayPart? {
+    val parts = time?.trim()?.split(":") ?: return null
+    val h = parts.getOrNull(0)?.trim()?.toIntOrNull() ?: return null
+    val m = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 0
+    val minutes = h * 60 + m
+    return when {
+        minutes < 10 * 60 -> DayPart.MORNING
+        minutes < 17 * 60 -> DayPart.DAY
+        minutes < 20 * 60 -> DayPart.EVENING
+        else -> DayPart.NIGHT
+    }
+}
+
+/* ---------- DIRECTIONS ---------- */
+
+/** Compass keys clockwise from up; N = up. */
+val DirectionKeys = listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+private val DirectionSymbols = listOf("↑", "↗", "→", "↘", "↓", "↙", "←", "↖")
+
+/** Rotation of an up-pointing picture for [key], clockwise degrees (null for an unknown key). */
+fun directionDegrees(key: String?): Float? = DirectionKeys.indexOf(key).takeIf { it >= 0 }?.let { it * 45f }
+
+fun directionSymbol(key: String?): String = DirectionKeys.indexOf(key).takeIf { it >= 0 }?.let { DirectionSymbols[it] } ?: "?"
+
+/** The arrow [dirKey] goes to [car] when that arrow exists, the car drives that way and is not connected yet. */
+fun directionAccepted(car: ExerciseOptionUiModel, dirKey: String, arrows: List<String>, done: Set<String>): Boolean =
+    colorMoveAccepted(car, dirKey, arrows, done)
+
+/**
+ * Which arrow each connected car is linked to (car id → arrow index). Each arrow serves one car;
+ * [preferred] keeps the arrow the child actually drew from, the rest take the first free arrow
+ * of their direction, in [connected] order.
+ */
+fun directionLinks(
+    arrows: List<String>, cars: List<ExerciseOptionUiModel>, connected: List<String>, preferred: Map<String, Int> = emptyMap()
+): Map<String, Int> {
+    val links = LinkedHashMap<String, Int>()
+    val used = mutableSetOf<Int>()
+    val byId = cars.associateBy { it.id }
+    val ids = connected.distinct()
+    ids.forEach { id ->
+        val car = byId[id] ?: return@forEach
+        val p = preferred[id] ?: return@forEach
+        if (arrows.getOrNull(p) == car.groupKey && used.add(p)) links[id] = p
+    }
+    ids.forEach { id ->
+        if (id in links) return@forEach
+        val car = byId[id] ?: return@forEach
+        val index = arrows.indices.firstOrNull { it !in used && arrows[it] == car.groupKey } ?: return@forEach
+        used += index
+        links[id] = index
+    }
+    return links
+}
+
+/* ---------- GRID_MATH ---------- */
+
+/** Cells of one grid ("A", "B" or "R"). */
+fun gridCellsOf(options: List<ExerciseOptionUiModel>, group: String): List<ExerciseOptionUiModel> =
+    options.filter { it.groupKey == group && it.cellIndex != null }
+
+/** A cell of the answer grid takes the colour when it must be coloured and is not yet (like POP). */
+fun gridMathAccepted(cell: ExerciseOptionUiModel, done: Set<String>): Boolean = cell.groupKey == "R" && targetAccepted(cell, done)
+
+fun isMinusOp(op: String?): Boolean = op?.trim() in setOf("-", "−", "–")
+
+/** What the cells of A and B give: A ∪ B for "+", A \ B for "−". */
+fun gridMathExpected(a: Set<Int>, b: Set<Int>, op: String?): Set<Int> = if (isMinusOp(op)) a - b else a + b
+
 /* ---------- Layout helpers ---------- */
+
+/** A plain point (the rules stay free of Compose types). */
+data class Point(val x: Float, val y: Float)
+
+/** Side and top-left corners of [count] equal squares fitted and centred into a box (a short last row is centred too). */
+fun gridSlots(count: Int, left: Float, top: Float, width: Float, height: Float, gap: Float, maxSide: Float): Pair<Float, List<Point>> {
+    val fit = fitGrid(count, width, height, gap, maxSide)
+    val usedH = fit.rows * fit.side + (fit.rows - 1) * gap
+    val y0 = top + (height - usedH) / 2f
+    return fit.side to List(count.coerceAtLeast(0)) { i ->
+        val row = i / fit.cols
+        val inRow = minOf(fit.cols, count - row * fit.cols)
+        val usedW = inRow * fit.side + (inRow - 1) * gap
+        Point(left + (width - usedW) / 2f + (i % fit.cols) * (fit.side + gap), y0 + row * (fit.side + gap))
+    }
+}
 
 /** Columns, rows and square side to fit [count] pictures into a [width]×[height] box. */
 data class GridFit(val cols: Int, val rows: Int, val side: Float)

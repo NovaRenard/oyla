@@ -375,6 +375,8 @@ fun parkingColor(key: String?): Color = when (key) {
     "ORANGE" -> Color(0xFFFF8A3D)
     "PURPLE" -> Color(0xFF8E5BD9)
     "PINK" -> Color(0xFFFF7FAF)
+    "TEAL" -> Color(0xFF17A9B0)
+    "LIME" -> Color(0xFF8CCB2E)
     else -> Color(0xFF9AA5B8)
 }
 
@@ -481,8 +483,12 @@ fun ParkingGame(state: ExerciseUiState, interactive: Boolean, specialistView: Bo
 /** A toy car seen from above, pointing up. */
 @Composable
 fun CarGlyph(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier) {
-        val w = size.width; val h = size.height
+    Canvas(modifier) { drawTopCar(color, Offset.Zero, size.width, size.height) }
+}
+
+/** The top-view car of [CarGlyph] drawn into a [w]×[h] box at [at], front (headlights) up. */
+fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTopCar(color: Color, at: Offset, w: Float, h: Float) {
+    withTransform({ translate(at.x, at.y) }) {
         val wheel = Color(0xFF2B2F3A)
         listOf(.2f, .76f).forEach { y ->
             drawRoundRect(wheel, Offset(0f, h * y), Size(w * .2f, h * .16f), CornerRadius(w * .06f))

@@ -124,4 +124,101 @@ class GameRulesTest {
         val ui = ExerciseDto("e", "Собери", options = listOf(ExerciseOptionDto("c", "Конфета", "exercise_candy", 1, cellIndex = 12)), activityType = "ARROWS", gameConfig = config).toUi()
         assertEquals(12, ui.options.single().cellIndex)
     }
+
+    private fun kid(id: String, height: Int, position: Int) = ExerciseOptionUiModel(id, "$position-й", "", position, groupKey = "BOY", sequenceIndex = height)
+
+    @Test fun `heights asks the questions in order and accepts only the shortest then the tallest`() {
+        val kids = listOf(kid("a", 5, 1), kid("b", 2, 2), kid("c", 8, 3), kid("d", 4, 4))
+        val questions = listOf(HEIGHT_LOW, HEIGHT_HIGH)
+        assertEquals("b", heightsAnswer(kids, HEIGHT_LOW)?.id)
+        assertEquals("c", heightsAnswer(kids, HEIGHT_HIGH)?.id)
+        assertEquals(HEIGHT_LOW, heightsCurrentQuestion(questions, kids, emptySet()))
+        assertTrue(heightsAccepted(kids[1], HEIGHT_LOW, questions, kids, emptySet()))
+        assertFalse(heightsAccepted(kids[2], HEIGHT_LOW, questions, kids, emptySet()))
+        assertFalse(heightsAccepted(kids[1], "MIDDLE", questions, kids, emptySet()))
+        assertEquals(HEIGHT_HIGH, heightsCurrentQuestion(questions, kids, setOf("b")))
+        assertEquals(listOf(HEIGHT_LOW), heightsAnswered(questions, kids, setOf("b")))
+        assertFalse(heightsAccepted(kids[1], HEIGHT_LOW, questions, kids, setOf("b")))
+        assertNull(heightsCurrentQuestion(questions, kids, setOf("b", "c")))
+        // The order comes from groupLabels.
+        assertEquals(HEIGHT_HIGH, heightsCurrentQuestion(listOf(HEIGHT_HIGH, HEIGHT_LOW), kids, emptySet()))
+    }
+
+    @Test fun `clock hands turn with hours and minutes`() {
+        assertEquals(0f to 0f, clockHandDegrees(12, 0))
+        assertEquals(90f to 0f, clockHandDegrees(3, 0))
+        assertEquals(217.5f to 90f, clockHandDegrees(7, 15))
+        assertEquals(285f to 180f, clockHandDegrees(9, 30))
+    }
+
+    @Test fun `sequence accepts an event only in its own slot and never shows the answer order`() {
+        val events = (1..5).map { option("e$it", position = it) }
+        assertTrue(sequenceAccepted(events[1], 2, emptySet()))
+        assertFalse(sequenceAccepted(events[1], 1, emptySet()))
+        assertFalse(sequenceAccepted(events[1], 2, setOf("e2")))
+        repeat(40) { seed ->
+            val order = sequenceShowOrder("task-$seed", events)
+            assertEquals(events.map { it.id }.toSet(), order.map { it.id }.toSet())
+            assertTrue(order.map { it.position } != listOf(1, 2, 3, 4, 5))
+            assertEquals(order, sequenceShowOrder("task-$seed", events))
+        }
+        val two = events.take(2)
+        repeat(20) { seed -> assertEquals(listOf("e2", "e1"), sequenceShowOrder("s$seed", two).map { it.id }) }
+    }
+
+    @Test fun `day parts follow the clock`() {
+        assertEquals(DayPart.MORNING, dayPartOf("07:15"))
+        assertEquals(DayPart.MORNING, dayPartOf("09:59"))
+        assertEquals(DayPart.DAY, dayPartOf("10:00"))
+        assertEquals(DayPart.DAY, dayPartOf("16:00"))
+        assertEquals(DayPart.EVENING, dayPartOf("19:00"))
+        assertEquals(DayPart.NIGHT, dayPartOf("21:00"))
+        assertNull(dayPartOf(null))
+        assertNull(dayPartOf("утро"))
+    }
+
+    @Test fun `directions judge the car by its heading and link each arrow once`() {
+        val arrows = listOf("N", "E", "N", "SW")
+        val red = option("red", group = "N"); val blue = option("blue", group = "E"); val green = option("green", group = "N"); val pink = option("pink", group = "SW")
+        val cars = listOf(red, blue, green, pink)
+        assertTrue(directionAccepted(red, "N", arrows, emptySet()))
+        assertFalse(directionAccepted(red, "E", arrows, emptySet()))
+        assertFalse(directionAccepted(red, "S", listOf("S"), emptySet()))
+        assertFalse(directionAccepted(red, "N", arrows, setOf("red")))
+        assertEquals(mapOf("green" to 2, "red" to 0), directionLinks(arrows, cars, listOf("green", "red"), mapOf("green" to 2)))
+        assertEquals(mapOf("green" to 0, "red" to 2), directionLinks(arrows, cars, listOf("green", "red")))
+        assertEquals(mapOf("pink" to 3), directionLinks(arrows, cars, listOf("pink", "ghost"), mapOf("pink" to 1)))
+        assertEquals(0f, directionDegrees("N")); assertEquals(135f, directionDegrees("SE")); assertEquals(270f, directionDegrees("W")); assertNull(directionDegrees("UP"))
+        assertEquals("↗", directionSymbol("NE"))
+    }
+
+    @Test fun `grid math colours only target cells of the answer grid`() {
+        val a = option("a0", group = "A", cell = 0)
+        val target = option("r0", group = "R", target = true, cell = 0)
+        val empty = option("r1", group = "R", target = false, cell = 1)
+        assertTrue(gridMathAccepted(target, emptySet()))
+        assertFalse(gridMathAccepted(target, setOf("r0")))
+        assertFalse(gridMathAccepted(empty, emptySet()))
+        assertFalse(gridMathAccepted(a.copy(isTarget = true), emptySet()))
+        assertEquals(listOf(target, empty), gridCellsOf(listOf(a, target, empty), "R"))
+        assertEquals(setOf(0, 1, 4), gridMathExpected(setOf(0, 1), setOf(4), "+"))
+        assertEquals(setOf(1), gridMathExpected(setOf(0, 1), setOf(0), "-"))
+        assertEquals(setOf(1), gridMathExpected(setOf(0, 1), setOf(0), "−"))
+    }
+
+    @Test fun `grid slots fit 4, 6 and 9 pieces and stay inside the box`() {
+        listOf(4, 6, 9).forEach { count ->
+            val (side, corners) = gridSlots(count, 50f, 172f, 540f, 610f, 26f, 172f)
+            assertEquals(count, corners.size)
+            assertTrue(side >= 140f)
+            corners.forEach { c ->
+                assertTrue(c.x >= 50f && c.x + side <= 590f + 0.01f)
+                assertTrue(c.y >= 172f && c.y + side <= 782f + 0.01f)
+            }
+            assertEquals(count, corners.distinct().size)
+        }
+        val (_, five) = gridSlots(5, 0f, 0f, 300f, 300f, 0f, 100f)
+        // A short last row is centred.
+        assertEquals(100f, five[4].x)
+    }
 }
