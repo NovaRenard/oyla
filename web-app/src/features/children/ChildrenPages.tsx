@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useMemo, useState } from "react";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, messageForError } from "../../api/client";
-import type { CatalogStatus, Child } from "../../api/types";
+import type { CatalogStatus, Child, Lesson } from "../../api/types";
+import { pendingDeletes, useHiddenIds } from "../../ui/pendingDeletes";
+import { initials } from "../layout/AppLayout";
 import { useAuth } from "../../auth/AuthContext";
 import { ActionMenu, ConfirmDialog, Dialog, useRowLink, type MenuItem } from "../../ui/Menu";
 import { useToast } from "../../ui/Toast";
@@ -11,8 +13,6 @@ import { formatDate } from "../devices/DeviceBits";
 import { LessonsTable } from "../lessons/LessonsPages";
 import { AssessmentDialog, GoalsDialog, GoalsPanel, SkillMap, formatDay } from "../skills/SkillBits";
 
-type Filter = "ACTIVE" | "ARCHIVED" | "ALL";
-const filterLabels: Record<Filter, string> = { ACTIVE: "Активные", ARCHIVED: "Архив", ALL: "Все" };
 
 function canManage(role: string | null) { return role === "OWNER" || role === "ADMIN"; }
 function fullName(child: Pick<Child, "firstName" | "lastName">) { return [child.firstName, child.lastName].filter(Boolean).join(" "); }
@@ -25,12 +25,50 @@ function ageText(birthDate?: string) {
   return `${age} ${mod10 === 1 && mod100 !== 11 ? "год" : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? "года" : "лет"}`;
 }
 
-/** Archive, restore and delete are shared by the list menu and the card menu. */
-function useChildActions(onDeleted?: () => void) {
+const avatarTones = ["green", "blue", "amber", "plum"];
+export const avatarTone = (id: string) => avatarTones[[...id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % avatarTones.length];
+function ChildAvatar({ child, size = "" }: { child: Pick<Child, "id" | "firstName" | "lastName">; size?: string }) { return <span className={`avatar ${size} ${avatarTone(child.id)}`}>{initials(child.firstName, child.lastName)}</span>; }
+
+/** What the list knows about a child from the lesson history: last lesson, who led it, how many. */
+function lessonFacts(lessons: Lesson[] | undefined) {
+  const byChild = new Map<string, { count: number; last?: Lesson }>();
+  (lessons ?? []).filter((lesson) => lesson.status !== "CANCELLED" && lesson.status !== "EXPIRED").forEach((lesson) => {
+    const entry = byChild.get(lesson.childId) ?? { count: 0 };
+    entry.count += 1;
+    if (!entry.last || lesson.startedAt > entry.last.startedAt) entry.last = lesson;
+    byChild.set(lesson.childId, entry);
+  });
+  return byChild;
+}
+function relativeDay(iso: string) {
+  const date = new Date(iso); const today = new Date(); const yesterday = new Date(); yesterday.setDate(today.getDate() - 1);
+  const t = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" }).format(date);
+  if (date.toDateString() === today.toDateString()) return `Сегодня, ${t}`;
+  if (date.toDateString() === yesterday.toDateString()) return `Вчера, ${t}`;
+  return `${new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short" }).format(date).replace(".", "")}, ${t}`;
+}
+
+/** Archive, restore and delete are shared by the list, its bulk bar and the card menu. */
+function useChildActions() {
   const toast = useToast(); const cache = useQueryClient();
-  const refresh = (child?: Child) => { void cache.invalidateQueries({ queryKey: ["children"] }); if (child) cache.setQueryData(["child", child.id], child); };
-  const archive = useMutation({ mutationFn: (child: Child) => child.status === "ACTIVE" ? api.archiveChild(child.id) : api.restoreChild(child.id), onSuccess: (result) => { refresh(result); toast.show(result.status === "ARCHIVED" ? `${result.firstName} в архиве` : `${result.firstName} снова в списке`); }, onError: (error) => toast.show(messageForError(error), "error") });
-  const remove = useMutation({ mutationFn: (child: Child) => api.deleteChild(child.id), onSuccess: (_, child) => { cache.removeQueries({ queryKey: ["child", child.id] }); refresh(); toast.show(`${fullName(child)} удалён(а)`); onDeleted?.(); }, onError: (error) => toast.show(messageForError(error), "error") });
+  const refresh = () => void cache.invalidateQueries({ queryKey: ["children"] });
+  const archive = useMutation({
+    mutationFn: async (children: Child[]) => Promise.all(children.map((child) => child.status === "ACTIVE" ? api.archiveChild(child.id) : api.restoreChild(child.id))),
+    onSuccess: (results) => { results.forEach((result) => cache.setQueryData(["child", result.id], result)); refresh(); toast.show(results.length > 1 ? `Готово: ${results.length}` : results[0].status === "ARCHIVED" ? `${results[0].firstName} в архиве` : `${results[0].firstName} снова в списке`); },
+    onError: (error) => { refresh(); toast.show(messageForError(error), "error"); },
+  });
+  /** Hidden at once; the request goes out when «Отменить» is no longer offered. */
+  const remove = (children: Child[]) => {
+    const ids = children.map((child) => child.id);
+    pendingDeletes.hide(ids);
+    toast.deferred(children.length === 1 ? `${fullName(children[0])} удалён(а)` : `Удалено: ${children.length}`,
+      () => void Promise.allSettled(ids.map((id) => api.deleteChild(id))).then((results) => {
+        const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+        if (failed) toast.show(messageForError(failed.reason), "error");
+        ids.forEach((id) => cache.removeQueries({ queryKey: ["child", id] })); refresh(); pendingDeletes.show(ids);
+      }),
+      () => pendingDeletes.show(ids));
+  };
   return { archive, remove };
 }
 
@@ -39,27 +77,52 @@ function childMenu(child: Child, role: string | null, actions: ReturnType<typeof
   const crm = child.source?.crmManaged === true;
   return [
     ...(!crm ? [{ label: "Редактировать данные", onSelect: open.edit }] : []),
-    ...(!crm ? [{ label: child.status === "ACTIVE" ? "В архив" : "Вернуть из архива", onSelect: () => actions.archive.mutate(child), disabled: actions.archive.isPending }] : []),
+    ...(!crm ? [{ label: child.status === "ACTIVE" ? "В архив" : "Вернуть из архива", onSelect: () => actions.archive.mutate([child]), disabled: actions.archive.isPending }] : []),
     "divider",
     { label: "Удалить навсегда", danger: true, onSelect: open.remove },
   ];
 }
 
 export function ChildrenPage() {
-  const { role } = useAuth(); const [filter, setFilter] = useState<Filter>("ACTIVE"); const [search, setSearch] = useState("");
-  const [addOpen, setAddOpen] = useState(false); const [editing, setEditing] = useState<Child | null>(null); const [deleting, setDeleting] = useState<Child | null>(null);
-  const children = useQuery({ queryKey: ["children", filter, search], queryFn: () => api.listChildren({ status: filter, search }) });
-  const actions = useChildActions(() => setDeleting(null)); const rowLink = useRowLink();
-  return <><div className="page-heading"><div><p className="eyebrow">Дети</p><h1>Дети центра</h1><p className="muted">Нажмите на ребёнка, чтобы открыть его карту навыков.</p></div>{canManage(role) && <button className="primary-button" onClick={() => setAddOpen(true)}>+ Добавить ребёнка</button>}</div>
-    <section className="panel"><div className="toolbar"><div className="filter-row">{(Object.keys(filterLabels) as Filter[]).map((value) => <button className={filter === value ? "filter active" : "filter"} key={value} onClick={() => setFilter(value)}>{filterLabels[value]}</button>)}</div><label className="search"><span className="sr-only">Поиск ребёнка</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Поиск по имени" /></label></div>
-      {children.isLoading ? <PageLoading /> : children.isError ? <Failure message={messageForError(children.error)} onRetry={() => void children.refetch()} /> : children.data?.length
-        ? <div className="table-wrap"><table><thead><tr><th>Ребёнок</th><th>Возраст</th><th>Статус</th><th>Добавлен</th><th><span className="sr-only">Действия</span></th></tr></thead><tbody>{children.data.map((child) => <tr key={child.id} {...rowLink(`/children/${child.id}`)}>
-          <td><strong>{fullName(child)}</strong></td><td>{ageText(child.birthDate) ?? "—"}</td><td><CatalogBadge status={child.status} /></td><td>{formatDate(child.createdAt)}</td>
-          <td className="menu-cell"><ActionMenu label={`Действия: ${fullName(child)}`} items={childMenu(child, role, actions, { edit: () => setEditing(child), remove: () => setDeleting(child) })} /></td></tr>)}</tbody></table></div>
-        : <div className="empty-state"><strong>{search ? "Ничего не найдено" : filter === "ARCHIVED" ? "В архиве пока никого нет" : "Детей пока нет"}</strong><p>{canManage(role) ? "Создайте профиль ребёнка, чтобы он появился в списке и был доступен специалисту на планшете." : "Обратитесь к администратору центра, чтобы добавить ребёнка."}</p>{canManage(role) && !search && filter !== "ARCHIVED" && <button className="primary-button" onClick={() => setAddOpen(true)}>Добавить ребёнка</button>}</div>}</section>
+  const { role } = useAuth(); const [params, setParams] = useSearchParams();
+  const [tab, setTab] = useState<"ACTIVE" | "ARCHIVED">("ACTIVE"); const [search, setSearch] = useState(""); const [specialist, setSpecialist] = useState("");
+  const [editing, setEditing] = useState<Child | null>(null); const [deleting, setDeleting] = useState<Child[] | null>(null); const [selected, setSelected] = useState<string[]>([]);
+  const addOpen = params.get("new") === "1"; const setAddOpen = (value: boolean) => setParams(value ? { new: "1" } : {}, { replace: true });
+  const children = useQuery({ queryKey: ["children", "ALL", ""], queryFn: () => api.listChildren({ status: "ALL" }) });
+  const lessons = useQuery({ queryKey: ["lessons"], queryFn: () => api.listLessons() });
+  const hidden = useHiddenIds(); const actions = useChildActions(); const rowLink = useRowLink();
+  const facts = useMemo(() => lessonFacts(lessons.data), [lessons.data]);
+  const all = (children.data ?? []).filter((child) => !hidden.has(child.id));
+  const activeCount = all.filter((child) => child.status === "ACTIVE").length; const archivedCount = all.length - activeCount;
+  const specialists = [...new Set([...facts.values()].map((fact) => fact.last?.specialistName).filter((name): name is string => Boolean(name)))].sort();
+  const query = search.trim().toLocaleLowerCase();
+  const visible = all.filter((child) => child.status === tab && (!query || fullName(child).toLocaleLowerCase().includes(query)) && (!specialist || facts.get(child.id)?.last?.specialistName === specialist));
+  const chosen = visible.filter((child) => selected.includes(child.id));
+  const toggle = (id: string) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  const switchTab = (value: typeof tab) => { setTab(value); setSelected([]); };
+  const manage = canManage(role);
+  return <><div className="page-heading"><div><h1>Дети</h1><p className="muted">{activeCount} {plural(activeCount, "активный", "активных", "активных")} · {archivedCount} в архиве</p></div>
+      {manage && <div className="heading-actions"><Link className="secondary-button" to="/settings/integrations/crm">Импорт из CRM</Link><button className="primary-button" onClick={() => setAddOpen(true)}>Добавить ребёнка</button></div>}</div>
+    <div className="toolbar"><div className="segmented" role="tablist">{([["ACTIVE", "Активные", activeCount], ["ARCHIVED", "Архив", archivedCount]] as const).map(([value, label, count]) => <button key={value} role="tab" aria-selected={tab === value} className={tab === value ? "active" : ""} onClick={() => switchTab(value)}>{label}<span>{count}</span></button>)}</div>
+      <div className="heading-actions"><label className="search"><span className="sr-only">Поиск ребёнка</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Имя ребёнка" /></label>
+        {specialists.length > 0 && <label className="search"><span className="sr-only">Специалист</span><select className="plain-select" value={specialist} onChange={(event) => setSpecialist(event.target.value)}><option value="">Специалист: все</option>{specialists.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>}</div></div>
+    <section className="panel">
+      {manage && chosen.length > 0 && <div className="bulk-bar"><input type="checkbox" checked aria-label="Снять выделение" onChange={() => setSelected([])} /><strong>Выбрано: {chosen.length}</strong><span className="spacer" />
+        {tab === "ACTIVE" ? <button className="secondary-button" onClick={() => { actions.archive.mutate(chosen.filter((child) => !child.source?.crmManaged)); setSelected([]); }}>В архив</button>
+          : <button className="secondary-button" onClick={() => { actions.archive.mutate(chosen.filter((child) => !child.source?.crmManaged)); setSelected([]); }}>Восстановить</button>}
+        <button className="danger-button" onClick={() => setDeleting(chosen)}>Удалить навсегда</button></div>}
+      {children.isLoading ? <PageLoading /> : children.isError ? <Failure message={messageForError(children.error)} onRetry={() => void children.refetch()} /> : visible.length
+        ? <div className="table-wrap"><table><thead><tr>{manage && <th style={{ width: 20 }}><input type="checkbox" aria-label="Выбрать всех" checked={chosen.length === visible.length} onChange={(event) => setSelected(event.target.checked ? visible.map((child) => child.id) : [])} /></th>}<th>Ребёнок</th><th>Специалист</th><th>Последнее занятие</th><th>Занятия</th><th>Источник</th><th><span className="sr-only">Действия</span></th></tr></thead><tbody>{visible.map((child) => { const fact = facts.get(child.id); return <tr key={child.id} {...rowLink(`/children/${child.id}`)}>
+          {manage && <td><input type="checkbox" aria-label={`Выбрать: ${fullName(child)}`} checked={selected.includes(child.id)} onChange={() => toggle(child.id)} /></td>}
+          <td><span className="person"><ChildAvatar child={child} /><span><strong>{fullName(child)}</strong><small>{ageText(child.birthDate) ?? "возраст не указан"}</small></span></span></td>
+          <td>{fact?.last?.specialistName ?? "—"}</td><td>{fact?.last ? relativeDay(fact.last.startedAt) : <span className="muted">Ещё не было</span>}</td>
+          <td><span className="mini-progress"><i><b style={{ width: `${Math.min(100, (fact?.count ?? 0) * 5)}%` }} /></i><span>{fact?.count ?? 0} {plural(fact?.count ?? 0, "занятие", "занятия", "занятий")}</span></span></td>
+          <td className="muted">{child.source ? "CRM" : "Вручную"}</td>
+          <td className="menu-cell"><span className="heading-actions">{tab === "ARCHIVED" && manage && !child.source?.crmManaged && <button className="text-button" onClick={() => actions.archive.mutate([child])}>Восстановить</button>}<ActionMenu label={`Действия: ${fullName(child)}`} items={childMenu(child, role, actions, { edit: () => setEditing(child), remove: () => setDeleting([child]) })} /></span></td></tr>; })}</tbody></table></div>
+        : <div className="empty-state"><strong>{search || specialist ? "Ничего не найдено" : tab === "ARCHIVED" ? "В архиве пока никого нет" : "Детей пока нет"}</strong><p>{manage ? "Создайте профиль ребёнка, чтобы он появился в списке и был доступен специалисту на планшете." : "Обратитесь к администратору центра, чтобы добавить ребёнка."}</p>{manage && !search && tab === "ACTIVE" && <button className="primary-button" onClick={() => setAddOpen(true)}>Добавить ребёнка</button>}</div>}</section>
     {addOpen && <ChildDialog onClose={() => setAddOpen(false)} />}
     {editing && <ChildDialog child={editing} onClose={() => setEditing(null)} />}
-    {deleting && <ConfirmDialog title="Удалить навсегда?" text={`${fullName(deleting)} пропадёт из списков. Прошедшие занятия останутся в истории.`} pending={actions.remove.isPending} onConfirm={() => actions.remove.mutate(deleting)} onClose={() => setDeleting(null)} />}
+    {deleting && <ConfirmDialog title="Удалить навсегда?" text={deleting.length === 1 ? `${fullName(deleting[0])} пропадёт из списков. Прошедшие занятия останутся в истории.` : `${deleting.length} ${plural(deleting.length, "ребёнок пропадёт", "ребёнка пропадут", "детей пропадут")} из списков. Прошедшие занятия останутся в истории.`} onConfirm={() => { actions.remove(deleting); setDeleting(null); setSelected([]); }} onClose={() => setDeleting(null)} />}
   </>;
 }
 
@@ -83,19 +146,21 @@ export function ChildDetailsPage() {
   const skills = useQuery({ queryKey: ["child-skills", childId], queryFn: () => api.childSkills(childId), enabled: Boolean(childId) });
   const lessons = useQuery({ queryKey: ["child-lessons", childId], queryFn: () => api.childLessons(childId), enabled: Boolean(childId) });
   const assessments = useQuery({ queryKey: ["skill-assessments", childId], queryFn: () => api.skillAssessments(childId), enabled: Boolean(childId) });
-  const actions = useChildActions(() => navigate("/children", { replace: true }));
+  const actions = useChildActions(); const hidden = useHiddenIds();
   const toggleGoal = useMutation({
     mutationFn: (skillId: string) => { const active = (skills.data?.goals ?? []).filter((goal) => goal.status === "ACTIVE").map((goal) => goal.skillId); return api.replaceSkillGoals(childId, active.includes(skillId) ? active.filter((id) => id !== skillId) : [...active, skillId]); },
     onSuccess: () => void cache.invalidateQueries({ queryKey: ["child-skills", childId] }), onError: (error) => toast.show(messageForError(error), "error"),
   });
   const removeAssessment = useMutation({ mutationFn: (id: string) => api.deleteSkillAssessment(childId, id), onSuccess: () => { void cache.invalidateQueries({ queryKey: ["skill-assessments", childId] }); void cache.invalidateQueries({ queryKey: ["child-skills", childId] }); toast.show("Оценка удалена"); }, onError: (error) => toast.show(messageForError(error), "error") });
   if (child.isLoading) return <PageLoading />;
+  if (hidden.has(childId)) return <Navigate to="/children" replace />;
   if (child.isError || !child.data) return <Failure message={child.isError ? messageForError(child.error) : "Ребёнок не найден."} onRetry={() => void child.refetch()} />;
   const item = child.data; const age = ageText(item.birthDate); const lessonCount = lessons.data?.length;
+  const leadBy = lessons.data?.reduce<Lesson | undefined>((latest, lesson) => !latest || lesson.startedAt > latest.startedAt ? lesson : latest, undefined)?.specialistName;
   const tabs: Array<[Tab, string, number | undefined]> = [["skills", "Навыки", undefined], ["lessons", "Занятия", lessonCount], ["assessments", "Оценки", assessments.data?.length], ["data", "Данные", undefined]];
   return <>
     <Link className="back-link" to="/children">← Дети</Link>
-    <div className="page-heading"><div><h1>{fullName(item)} {item.status === "ARCHIVED" && <CatalogBadge status={item.status} />}</h1><p className="muted">{[age, lessonCount !== undefined ? `${lessonCount} ${plural(lessonCount, "занятие", "занятия", "занятий")}` : null].filter(Boolean).join(" · ") || " "}</p></div>
+    <div className="page-heading"><div className="person"><ChildAvatar child={item} size="large" /><span><h1 style={{ margin: 0 }}>{fullName(item)} {item.status === "ARCHIVED" && <CatalogBadge status={item.status} />}</h1><p className="muted" style={{ margin: ".2rem 0 0" }}>{[age, leadBy ? `ведёт ${leadBy}` : null, lessonCount !== undefined ? `${lessonCount} ${plural(lessonCount, "занятие", "занятия", "занятий")}` : null].filter(Boolean).join(" · ") || " "}</p></span></div>
       <div className="heading-actions">{skills.data && <button className="primary-button" onClick={() => setAssessing(true)}>Провести оценку</button>}<ActionMenu label="Управление профилем" items={childMenu(item, role, actions, { edit: () => setEditing(true), remove: () => setDeleting(true) })} /></div></div>
     <div className="tabs" role="tablist">{tabs.map(([value, label, count]) => <button role="tab" aria-selected={tab === value} key={value} className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{label}{count ? <small>{count}</small> : null}</button>)}</div>
     {tab === "skills" && (skills.isLoading ? <PageLoading /> : skills.isError || !skills.data ? <Failure message={messageForError(skills.error)} onRetry={() => void skills.refetch()} /> :
@@ -109,7 +174,7 @@ export function ChildDetailsPage() {
       : <div className="empty-state"><strong>Оценок пока нет</strong><p>Первая оценка покажет, какие навыки ребёнок уже освоил.</p>{skills.data && <button className="primary-button" onClick={() => setAssessing(true)}>Провести оценку</button>}</div>}</section>}
     {tab === "data" && <section className="panel narrow"><dl className="details"><dt>Имя</dt><dd>{item.firstName}</dd><dt>Фамилия</dt><dd>{item.lastName ?? "—"}</dd><dt>Дата рождения</dt><dd>{item.birthDate ? formatDay(item.birthDate) : "—"}</dd><dt>Добавлен</dt><dd>{formatDate(item.createdAt)}</dd><dt>Статус</dt><dd><CatalogBadge status={item.status} /></dd>{item.source && <><dt>Источник</dt><dd>{item.source.provider}{item.source.integrationStatus !== "ACTIVE" ? " · CRM отключена" : ""}</dd><dt>Синхронизация</dt><dd>{formatDate(item.source.lastSyncedAt)}</dd></>}</dl>{item.source?.crmManaged && <p className="inline-note">Имя, фамилия, дата рождения и статус управляются CRM.</p>}</section>}
     {editing && <ChildDialog child={item} onClose={() => setEditing(false)} />}
-    {deleting && <ConfirmDialog title="Удалить навсегда?" text={`${fullName(item)} пропадёт из списков. Прошедшие занятия останутся в истории.`} pending={actions.remove.isPending} onConfirm={() => actions.remove.mutate(item)} onClose={() => setDeleting(false)} />}
+    {deleting && <ConfirmDialog title="Удалить навсегда?" text={`${fullName(item)} пропадёт из списков. Прошедшие занятия останутся в истории.`} onConfirm={() => { setDeleting(false); actions.remove([item]); navigate("/children", { replace: true }); }} onClose={() => setDeleting(false)} />}
     {assessing && skills.data && <AssessmentDialog childId={childId} profile={skills.data} onClose={() => setAssessing(false)} />}
     {editingGoals && skills.data && <GoalsDialog childId={childId} profile={skills.data} onClose={() => setEditingGoals(false)} />}
   </>;

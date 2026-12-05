@@ -1,3 +1,5 @@
+import { initials } from "../layout/AppLayout";
+import { avatarTone } from "../children/ChildrenPages";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -39,11 +41,11 @@ export function SpecialistsPage() {
   const [addOpen, setAddOpen] = useState(false); const [editing, setEditing] = useState<Specialist | null>(null); const [deleting, setDeleting] = useState<Specialist | null>(null);
   const specialists = useQuery({ queryKey: ["specialists", filter, search], queryFn: () => api.listSpecialists({ status: filter, search }) });
   const actions = useSpecialistActions(() => setDeleting(null)); const rowLink = useRowLink();
-  return <><div className="page-heading"><div><p className="eyebrow">Специалисты</p><h1>Специалисты центра</h1><p className="muted">Сотрудники, которые проводят занятия.</p></div>{canManage(role) && <button className="primary-button" onClick={() => setAddOpen(true)}>+ Добавить специалиста</button>}</div>
+  return <><div className="page-heading"><div><h1>Специалисты центра</h1><p className="muted">Сотрудники, которые проводят занятия.</p></div>{canManage(role) && <button className="primary-button" onClick={() => setAddOpen(true)}>+ Добавить специалиста</button>}</div>
     <section className="panel"><div className="toolbar"><div className="filter-row">{(Object.keys(filterLabels) as Filter[]).map((value) => <button className={filter === value ? "filter active" : "filter"} key={value} onClick={() => setFilter(value)}>{filterLabels[value]}</button>)}</div><label className="search"><span className="sr-only">Поиск специалиста</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Поиск по имени или специализации" /></label></div>
       {specialists.isLoading ? <PageLoading /> : specialists.isError ? <Failure message={messageForError(specialists.error)} onRetry={() => void specialists.refetch()} /> : specialists.data?.length
         ? <div className="table-wrap"><table><thead><tr><th>Специалист</th><th>Специализация</th><th>Статус</th><th><span className="sr-only">Действия</span></th></tr></thead><tbody>{specialists.data.map((item) => <tr key={item.id} {...rowLink(`/specialists/${item.id}`)}>
-          <td><strong>{fullName(item)}</strong></td><td>{item.specialization ?? "—"}</td><td><CatalogBadge status={item.status} /></td>
+          <td><span className="person"><span className={`avatar small ${avatarTone(item.id)}`}>{initials(item.firstName, item.lastName)}</span><strong>{fullName(item)}</strong></span></td><td>{item.specialization ?? "—"}</td><td><CatalogBadge status={item.status} /></td>
           <td className="menu-cell"><ActionMenu label={`Действия: ${fullName(item)}`} items={specialistMenu(item, role, actions, { edit: () => setEditing(item), remove: () => setDeleting(item) })} /></td></tr>)}</tbody></table></div>
         : <div className="empty-state"><strong>{search ? "Ничего не найдено" : filter === "ARCHIVED" ? "В архиве пока никого нет" : "Специалистов пока нет"}</strong><p>{canManage(role) ? "Добавьте специалиста, чтобы его можно было выбрать перед началом занятия." : "Обратитесь к администратору центра, чтобы добавить специалиста."}</p>{canManage(role) && !search && filter !== "ARCHIVED" && <button className="primary-button" onClick={() => setAddOpen(true)}>Добавить специалиста</button>}</div>}</section>
     {addOpen && <SpecialistDialog onClose={() => setAddOpen(false)} />}

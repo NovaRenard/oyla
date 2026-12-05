@@ -33,7 +33,7 @@ describe("web device flow", () => {
       const url = String(input);
       if (url.includes("/refresh")) return Promise.resolve(json({ error: { code: "UNAUTHORIZED", message: "x" } }, 401));
       if (url.includes("/login")) return Promise.resolve(json(auth));
-      if (url.includes("/devices")) return Promise.resolve(json([]));
+      if (url.includes("/devices") || url.includes("/lessons") || url.includes("/children")) return Promise.resolve(json([]));
       return Promise.resolve(json(auth));
     }));
     render(<QueryClientProvider client={new QueryClient()}><ToastProvider><AuthProvider><BrowserRouter><App /></BrowserRouter></AuthProvider></ToastProvider></QueryClientProvider>);
@@ -41,7 +41,8 @@ describe("web device flow", () => {
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "owner@example.com" } });
     fireEvent.change(screen.getByLabelText("Пароль"), { target: { value: "Password123" } });
     fireEvent.click(screen.getByRole("button", { name: "Войти" }));
-    expect(await screen.findByRole("heading", { name: "Состояние устройств" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /^Добр/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Дети/ })).toBeInTheDocument();
   });
 
   it("shows a safe API error on invalid login", async () => {
@@ -236,6 +237,7 @@ describe("children", () => {
   it("opens a child by clicking anywhere on the row", async () => {
     vi.stubGlobal("fetch", withAuth((url) => url.includes("/children?") ? json([child]) : undefined));
     renderAt("/children", <><Route path="/children" element={<ChildrenPage />} /><Route path="/children/:childId" element={<div>Карточка открыта</div>} /></>);
+    fireEvent.click(await screen.findByRole("tab", { name: /Архив/ }));
     fireEvent.click(await screen.findByText("Амир Б."));
     expect(await screen.findByText("Карточка открыта")).toBeInTheDocument();
     expect(screen.queryByText("Открыть")).not.toBeInTheDocument();
@@ -248,6 +250,7 @@ describe("children", () => {
       return url.includes("/children?") ? json(deleted ? [] : [child]) : undefined;
     }));
     renderAt("/children", <Route path="/children" element={<ChildrenPage />} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Архив/ }));
     await screen.findByText("Амир Б.");
     await waitFor(() => expect(screen.getByRole("button", { name: "Действия: Амир Б." })).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Действия: Амир Б." }));
@@ -255,8 +258,28 @@ describe("children", () => {
     expect(screen.getByRole("dialog", { name: "Удалить навсегда?" })).toBeInTheDocument();
     expect(within(screen.getByRole("dialog")).queryByRole("textbox")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Удалить" }));
-    await waitFor(() => expect(deleted).toBe(true));
-    expect(await screen.findByText("Детей пока нет")).toBeInTheDocument();
+    // The row disappears at once; the request waits until «Отменить» is no longer offered.
+    expect(await screen.findByText("В архиве пока никого нет")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Отменить" })).toBeInTheDocument();
+    expect(deleted).toBe(false);
+    await waitFor(() => expect(deleted).toBe(true), { timeout: 8000 });
+  }, 12000);
+
+  it("brings a deleted child back with «Отменить»", async () => {
+    let deleted = false;
+    vi.stubGlobal("fetch", withAuth((url, init) => {
+      if (init?.method === "DELETE") { deleted = true; return empty(); }
+      return url.includes("/children?") ? json([{ ...child, status: "ACTIVE" }]) : undefined;
+    }));
+    renderAt("/children", <Route path="/children" element={<ChildrenPage />} />);
+    await screen.findByText("Амир Б.");
+    fireEvent.click(screen.getByRole("button", { name: "Действия: Амир Б." }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Удалить навсегда" }));
+    fireEvent.click(screen.getByRole("button", { name: "Удалить" }));
+    await waitFor(() => expect(screen.queryByText("Амир Б.")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Отменить" }));
+    expect(await screen.findByText("Амир Б.")).toBeInTheDocument();
+    expect(deleted).toBe(false);
   });
 
   it("shows the skill map with goals and lets a specialist assess", async () => {
