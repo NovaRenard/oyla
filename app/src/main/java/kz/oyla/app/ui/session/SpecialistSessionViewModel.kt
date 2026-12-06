@@ -285,7 +285,7 @@ class SpecialistSessionViewModel(
         if (exercise.exerciseStatus != ExerciseUiStatus.COMPLETED || exercise.planCompleted || exercise.currentPosition >= exercise.totalExercises) return
         if (exercise.exercise?.activityType == "WHITEBOARD") return
         autoJob = viewModelScope.launch {
-            for (left in 3 downTo 1) {
+            for (left in 2 downTo 1) {
                 _uiState.value = _uiState.value.copy(autoCountdown = left)
                 delay(1_000)
             }

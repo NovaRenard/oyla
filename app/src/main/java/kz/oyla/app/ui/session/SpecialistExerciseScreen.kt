@@ -333,7 +333,7 @@ private fun LivePanel(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("Автопереход", color = PultInk, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text(if (flexible.autoAdvance) "Следующее начнётся само через 3 с" else "Каждое задание запускаете вы",
+                    Text(if (flexible.autoAdvance) "Следующее начнётся само через 2 с" else "Каждое задание запускаете вы",
                         color = PultMuted, fontSize = 12.sp, maxLines = 1)
                 }
                 Switch(checked = flexible.autoAdvance, onCheckedChange = flexible.onAutoAdvance)

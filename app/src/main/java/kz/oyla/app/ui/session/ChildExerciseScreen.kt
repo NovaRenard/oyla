@@ -63,12 +63,12 @@ fun ChildExerciseScreen(
     // instantly now, so the PENDING state alone would only flash).
     var pathShowing by remember { mutableStateOf(false) }
     LaunchedEffect(exerciseState.sessionExerciseId) {
-        if (exerciseState.sessionExerciseId != null) { pathShowing = true; kotlinx.coroutines.delay(2600); pathShowing = false }
+        if (exerciseState.sessionExerciseId != null) { pathShowing = true; kotlinx.coroutines.delay(1000); pathShowing = false }
     }
     // The last task's success animation plays out before the finish party replaces it.
     var showFinish by remember { mutableStateOf(false) }
     LaunchedEffect(exerciseState.planCompleted) {
-        if (exerciseState.planCompleted) { kotlinx.coroutines.delay(2200); showFinish = true } else showFinish = false
+        if (exerciseState.planCompleted) { kotlinx.coroutines.delay(1400); showFinish = true } else showFinish = false
     }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF5EC4F0))) {

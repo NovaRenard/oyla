@@ -117,7 +117,7 @@ fun ExerciseStage(
         var celebrate by androidx.compose.runtime.remember(state.sessionExerciseId) { androidx.compose.runtime.mutableStateOf(false) }
         androidx.compose.runtime.LaunchedEffect(state.sessionExerciseId, state.exerciseStatus) {
             celebrate = false
-            if (state.exerciseStatus == ExerciseUiStatus.COMPLETED) { kotlinx.coroutines.delay(1600); celebrate = true }
+            if (state.exerciseStatus == ExerciseUiStatus.COMPLETED) { kotlinx.coroutines.delay(800); celebrate = true }
         }
         if (!specialistView && celebrate && !state.planCompleted) {
             Celebration(state.sessionExerciseId ?: "", state.currentPosition == state.totalExercises)
