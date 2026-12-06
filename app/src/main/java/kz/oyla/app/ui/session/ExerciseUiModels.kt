@@ -73,8 +73,13 @@ data class AnswerUiModel(
     val responseTimeMs: Long,
     val secondaryValue: String? = null,
     val progressDone: Int = 0,
-    val progressTotal: Int = 0
+    val progressTotal: Int = 0,
+    val attemptId: String? = null,
+    val helpLevel: kz.oyla.app.data.remote.dto.HelpLevel = kz.oyla.app.data.remote.dto.HelpLevel.SELF
 )
+
+/** Games where the tablet can light up the answer or take a wrong card away (the server's choice-like types). */
+internal val PROMPTABLE_CHOICE_TYPES = setOf("SINGLE_CHOICE", "ODD_ONE", "REMEMBER", "COUNT", "MATH", "PAIRS", "PARTS", "CLOCK")
 
 data class ExerciseUiState(
     val sessionId: String = "",
@@ -103,7 +108,15 @@ data class ExerciseUiState(
     /** MEMORY: matched cards, SORT: placed items, WORD_BUILD: used letter tiles. */
     val solvedOptionIds: List<String> = emptyList(),
     /** Every answer of the current exercise, newest last (specialist live log). */
-    val answerLog: List<AnswerUiModel> = emptyList()
+    val answerLog: List<AnswerUiModel> = emptyList(),
+    /** How the specialist helps with the next answer (pult). */
+    val helpLevel: kz.oyla.app.data.remote.dto.HelpLevel = kz.oyla.app.data.remote.dto.HelpLevel.SELF,
+    /** Wrong cards the specialist took away («Убрать лишнее»). */
+    val reducedOptionIds: List<String> = emptyList(),
+    /** The card lit up by «Подсветить» on the child tablet. */
+    val glowOptionId: String? = null,
+    /** Grows with every glow so the same card can light up again. */
+    val glowRequest: Int = 0
 )
 
 internal fun String.toExerciseUiStatus(): ExerciseUiStatus = runCatching { ExerciseUiStatus.valueOf(this) }
@@ -119,7 +132,7 @@ internal fun ExerciseDto.toUi(correctOptionId: String? = null) = ExerciseUiModel
 )
 
 internal fun AnswerExerciseResponse.toUi() = AnswerUiModel(
-    selectedOptionId, selectedOptionLabel, isCorrect, attemptNumber, responseTimeMs, secondaryValue, progressDone, progressTotal
+    selectedOptionId, selectedOptionLabel, isCorrect, attemptNumber, responseTimeMs, secondaryValue, progressDone, progressTotal, attemptId, helpLevel
 )
 
 /** Appends an answer once, even when both the HTTP response and the WebSocket echo deliver it. */
@@ -133,7 +146,8 @@ internal fun ExerciseStateResponse.toUiState(sessionId: String, childName: Strin
     attemptCount = attemptCount, startedAt = startedAt, currentPosition = currentPosition,
     totalExercises = totalExercises, hasNext = hasNext, planCompleted = planCompleted, whiteboard = whiteboardState?.toUi(exercise?.whiteboardConfig),
     progressDone = progressDone, progressTotal = progressTotal, solvedOptionIds = solvedOptionIds,
-    answerLog = listOfNotNull(latestAnswer?.toUi())
+    answerLog = listOfNotNull(latestAnswer?.toUi()),
+    helpLevel = helpLevel, reducedOptionIds = reducedOptionIds
 )
 
 /** A new plan position must never retain result, timer or audio state from its predecessor. */

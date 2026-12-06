@@ -26,7 +26,8 @@ import kz.oyla.server.model.dto.RepeatExerciseRequest
 import kz.oyla.server.model.dto.GotoExerciseRequest
 import kz.oyla.server.model.dto.LessonPlanItemInput
 
-fun Route.sessionRoutes(service: SessionService, exercises: ExerciseService, eventHub: SessionEventHub, lessons: LessonService? = null, content: ContentService? = null) {
+fun Route.sessionRoutes(service: SessionService, exercises: ExerciseService, eventHub: SessionEventHub, lessons: LessonService? = null, content: ContentService? = null,
+    marks: kz.oyla.server.service.LessonMarksService? = null) {
     route("/api/v1/sessions") {
         post {
             val result = service.create(call.receive<CreateSessionRequest>())
@@ -74,6 +75,14 @@ fun Route.sessionRoutes(service: SessionService, exercises: ExerciseService, eve
             val authorized = service.authorize(call.parameters["sessionId"].orEmpty(), call.bearerToken())
             call.respond(exercises.summary(authorized))
         }
+        get("/{sessionId}/skill-summary") {
+            val authorized = service.authorize(call.parameters["sessionId"].orEmpty(), call.bearerToken())
+            call.respond(checkNotNull(marks) { "Lesson marks are required" }.summary(authorized))
+        }
+        post("/{sessionId}/skill-marks") {
+            val authorized = service.authorize(call.parameters["sessionId"].orEmpty(), call.bearerToken())
+            call.respond(checkNotNull(marks) { "Lesson marks are required" }.save(authorized, call.receive<kz.oyla.server.model.dto.SaveLessonMarksRequest>()))
+        }
         post("/{sessionId}/exercise/show") {
             val authorized = service.authorize(call.parameters["sessionId"].orEmpty(), call.bearerToken())
             val result = exercises.show(authorized, call.receive<ShowExerciseRequest>())
@@ -102,6 +111,16 @@ fun Route.sessionRoutes(service: SessionService, exercises: ExerciseService, eve
             eventHub.publishExerciseChanged(authorized.session.id, state)
             if (state.planCompleted) eventHub.publishExercisePlanCompleted(authorized.session.id, state)
             call.respond(state)
+        }
+        post("/{sessionId}/exercise/help") {
+            val authorized = service.authorize(call.parameters["sessionId"].orEmpty(), call.bearerToken())
+            call.respond(exercises.setHelp(authorized, call.receive<kz.oyla.server.model.dto.SetHelpRequest>()))
+        }
+        post("/{sessionId}/exercise/prompt") {
+            val authorized = service.authorize(call.parameters["sessionId"].orEmpty(), call.bearerToken())
+            val event = exercises.prompt(authorized, call.receive<kz.oyla.server.model.dto.PromptRequest>())
+            eventHub.publishPrompt(authorized.session.id, event)
+            call.respond(event)
         }
         get("/{sessionId}/exercise/plan") {
             val authorized = service.authorize(call.parameters["sessionId"].orEmpty(), call.bearerToken())

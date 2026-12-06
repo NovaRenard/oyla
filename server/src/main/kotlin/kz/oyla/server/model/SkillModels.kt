@@ -60,14 +60,17 @@ data class SkillAssessmentRecord(
     val childId: UUID,
     val assessedOn: LocalDate,
     val specialistId: UUID?,
-    val createdByUserId: UUID,
+    /** Null for marks confirmed on the specialist tablet after a lesson ([sessionId] is set then). */
+    val createdByUserId: UUID?,
     val note: String?,
     val createdAt: Instant,
     /** skillId → score 0..maxScore. */
     val scores: Map<UUID, Int>,
     val source: SkillAssessmentSource = SkillAssessmentSource.OYLA,
     /** For a CRM copy: which CRM assessments it was taken from, to skip re-importing the same state. */
-    val externalRef: String? = null
+    val externalRef: String? = null,
+    /** The lesson whose marks these are, for marks set on the specialist tablet. */
+    val sessionId: UUID? = null
 )
 
 data class SkillGoalRecord(

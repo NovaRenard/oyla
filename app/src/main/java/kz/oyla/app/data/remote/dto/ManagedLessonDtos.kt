@@ -33,7 +33,10 @@ import kz.oyla.app.domain.model.DeviceRole
     val description: String? = null,
     val ownership: String,
     val exerciseCount: Int,
-    val exercises: List<DeviceTemplateExercise> = emptyList()
+    val exercises: List<DeviceTemplateExercise> = emptyList(),
+    /** Saved on a tablet by this specialist: only they change or remove it. Null for the centre's and Oyla's lessons. */
+    val authorSpecialistId: String? = null,
+    val updatedAt: String? = null
 )
 @Serializable data class DeviceTemplateExercise(val title: String, val activityType: String, val exerciseId: String? = null, val level: Int? = null)
 
@@ -47,7 +50,9 @@ import kz.oyla.app.domain.model.DeviceRole
     val activityType: String,
     val ownership: String,
     val generated: Boolean = false,
-    val level: Int? = null
+    val level: Int? = null,
+    /** Skills of the ABLLS map this game trains. */
+    val skillIds: List<String> = emptyList()
 )
 
 /** An active goal of the child from the skill map; [exerciseIds] are all exercises that train it. */
@@ -68,7 +73,7 @@ import kz.oyla.app.domain.model.DeviceRole
     val name: String = "Под цели"
 )
 
-@Serializable data class SaveDeviceTemplateRequest(val name: String, val items: List<LessonPlanItemInput>)
+@Serializable data class SaveDeviceTemplateRequest(val name: String, val items: List<LessonPlanItemInput>, val specialistId: String? = null)
 
 @Serializable data class ChildLastLesson(
     val childId: String,

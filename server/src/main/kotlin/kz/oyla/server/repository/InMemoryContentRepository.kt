@@ -53,9 +53,9 @@ class InMemoryContentRepository : ContentRepository {
     override suspend fun updateTemplate(record: LessonTemplateRecord) = synchronized(this) {
         if (templates[record.id]?.let { it.ownership == ContentOwnership.CENTER && it.centerId == record.centerId } != true) false else { templates[record.id] = record; true }
     }
-    override suspend fun replaceTemplateItems(templateId: UUID, items: List<UUID>) = synchronized(this) {
+    override suspend fun replaceTemplateItems(templateId: UUID, items: List<UUID>, levels: List<Int?>) = synchronized(this) {
         val current = templates[templateId]?.takeIf { it.ownership == ContentOwnership.CENTER } ?: return@synchronized false
-        templates[templateId] = current.copy(items = items.mapIndexed { i, id -> LessonTemplateItemRecord(UUID.randomUUID(), templateId, id, i + 1) }); true
+        templates[templateId] = current.copy(items = items.mapIndexed { i, id -> LessonTemplateItemRecord(UUID.randomUUID(), templateId, id, i + 1, levels.getOrNull(i)) }); true
     }
 
     override suspend fun insertMedia(asset: MediaAssetRecord) = synchronized(this) { media[asset.id] = asset; asset }

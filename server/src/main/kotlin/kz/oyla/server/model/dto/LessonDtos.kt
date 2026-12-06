@@ -19,7 +19,8 @@ import kz.oyla.server.model.ActivityType
 /** One line of a lesson built on the tablet: an exercise repeated [count] times, generated games at [level]. */
 @Serializable data class LessonPlanItemInput(val exerciseId: String, val count: Int = 1, val level: Int? = null)
 
-@Serializable data class SaveDeviceTemplateRequest(val name: String, val items: List<LessonPlanItemInput>)
+/** [specialistId] is who saves it on the tablet: the lesson becomes theirs («Мои»). */
+@Serializable data class SaveDeviceTemplateRequest(val name: String, val items: List<LessonPlanItemInput>, val specialistId: String? = null)
 
 /** An exercise the specialist tablet may put into a lesson it builds. */
 @Serializable data class DeviceGameDto(
@@ -28,7 +29,9 @@ import kz.oyla.server.model.ActivityType
     val activityType: String,
     val ownership: kz.oyla.server.model.ContentOwnership,
     val generated: Boolean,
-    val level: Int? = null
+    val level: Int? = null,
+    /** Skills of the centre's ABLLS map this exercise trains. */
+    val skillIds: List<String> = emptyList()
 )
 
 @Serializable data class ChildLastLessonDto(

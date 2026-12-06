@@ -173,7 +173,9 @@ data class AnswerExerciseResponse(
     val exerciseStatus: String,
     val secondaryValue: String? = null,
     val progressDone: Int = 0,
-    val progressTotal: Int = 0
+    val progressTotal: Int = 0,
+    val attemptId: String? = null,
+    val helpLevel: HelpLevel = HelpLevel.SELF
 )
 
 @Serializable
@@ -221,7 +223,11 @@ data class ExerciseStateResponse(
     val whiteboardState: WhiteboardStateSnapshotDto? = null,
     val progressDone: Int = 0,
     val progressTotal: Int = 0,
-    val solvedOptionIds: List<String> = emptyList()
+    val solvedOptionIds: List<String> = emptyList(),
+    /** The help the next answer will carry (specialist view). */
+    val helpLevel: HelpLevel = HelpLevel.SELF,
+    /** Wrong cards «Убрать лишнее» already took away. */
+    val reducedOptionIds: List<String> = emptyList()
 )
 
 @Serializable
@@ -296,7 +302,13 @@ data class SessionWebSocketEvent(
     val secondaryValue: String? = null,
     val progressDone: Int? = null,
     val progressTotal: Int? = null,
-    val solvedOptionIds: List<String>? = null
+    val solvedOptionIds: List<String>? = null,
+    val attemptId: String? = null,
+    val helpLevel: HelpLevel? = null,
+    /** PROMPT events: what the specialist asked for and which cards it touches. */
+    val kind: PromptKind? = null,
+    val optionIds: List<String> = emptyList(),
+    val reducedOptionIds: List<String>? = null
 )
 
 @Serializable data class WhiteboardClientEvent(

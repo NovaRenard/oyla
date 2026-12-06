@@ -158,6 +158,10 @@ fun SpecialistExerciseScreen(
                 exercise = exercise, childConnected = childConnected, socketState = state.socketState,
                 onShow = viewModel::launchExercise, onStart = viewModel::launchExercise, onCompleteExercise = viewModel::completeWhiteboardExercise,
                 onNext = viewModel::nextExercise, onSummary = onOpenSummary, onComplete = { showConfirmation = true },
+                help = HelpControls(
+                    notice = state.helpNotice,
+                    onHelp = viewModel::setHelp, onPrompt = viewModel::sendPrompt, onAnswerHelp = viewModel::setAnswerHelp
+                ),
                 flexible = if (state.plan != null) FlexibleControls(
                     canRepeat = state.currentPlanItem != null && !exercise.isCommandLoading,
                     canSkip = state.nextPendingItem != null && !exercise.isCommandLoading,
@@ -177,10 +181,15 @@ fun SpecialistExerciseScreen(
     )
     }
     if (showConfirmation) AlertDialog(
-        onDismissRequest = { showConfirmation = false }, title = { Text("Завершить занятие?") },
-        text = { Text(if (exercise.planCompleted) "Занятие будет завершено для обоих устройств." else "Не все задания завершены. Завершить занятие?") },
-        confirmButton = { Button(onClick = { showConfirmation = false; viewModel.completeSession(onCompleted) }) { Text("Завершить") } },
-        dismissButton = { Button(onClick = { showConfirmation = false }) { Text("Отмена") } }
+        onDismissRequest = { showConfirmation = false }, title = { Text("Закончить занятие?") },
+        text = {
+            Text(
+                (if (exercise.planCompleted) "" else "Не все задания пройдены — непройденные в отметки не попадут. ") +
+                    "Дальше итог: какие навыки тренировали и оценки 0–4 для CRM."
+            )
+        },
+        confirmButton = { Button(onClick = { showConfirmation = false; onOpenSummary() }) { Text("К итогу") } },
+        dismissButton = { Button(onClick = { showConfirmation = false }) { Text("Продолжить занятие") } }
     )
     if (showConnectionSettings) AlertDialog(
         onDismissRequest = { showConnectionSettings = false }, title = { Text("Статус подключения") },
@@ -261,7 +270,7 @@ private fun StatusChip(status: ExerciseUiStatus) {
 private fun LivePanel(
     exercise: ExerciseUiState, childConnected: Boolean, socketState: SocketConnectionState,
     onShow: () -> Unit, onStart: () -> Unit, onCompleteExercise: () -> Unit, onNext: () -> Unit, onSummary: () -> Unit,
-    onComplete: () -> Unit, flexible: FlexibleControls? = null, modifier: Modifier
+    onComplete: () -> Unit, flexible: FlexibleControls? = null, help: HelpControls? = null, modifier: Modifier
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(
@@ -297,11 +306,18 @@ private fun LivePanel(
                         }
                         Spacer(Modifier.width(8.dp))
                         Text(answerText(answer, exercise.exercise), color = PultInk, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 2)
+                        if (help != null && answer.attemptId != null) {
+                            HelpBadge(answer.helpLevel) { help.onAnswerHelp(answer, answer.helpLevel.next()) }
+                            Spacer(Modifier.width(6.dp))
+                        }
                         Text(formatSeconds(answer.responseTimeMs), color = PultMuted, fontSize = 12.sp)
                     }
                 }
             }
             exercise.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+        }
+        if (help != null && exercise.exerciseStatus == ExerciseUiStatus.RUNNING && exercise.exercise?.activityType != "WHITEBOARD") {
+            HelpPanel(exercise, help)
         }
         val primary = Modifier.fillMaxWidth().height(52.dp)
         val enabledCommands = !exercise.isCommandLoading
@@ -345,8 +361,100 @@ private fun LivePanel(
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth().height(44.dp)
         ) {
-            Icon(Icons.Outlined.StopCircle, null); Spacer(Modifier.width(8.dp)); Text("Завершить занятие", fontWeight = FontWeight.Bold)
+            Icon(Icons.Outlined.StopCircle, null); Spacer(Modifier.width(8.dp)); Text("Закончить и подвести итог", fontWeight = FontWeight.Bold)
         }
+    }
+}
+
+/** Help marks and tablet prompts (pult «Как помогаете»). */
+internal class HelpControls(
+    val notice: String?,
+    val onHelp: (kz.oyla.app.data.remote.dto.HelpLevel) -> Unit,
+    val onPrompt: (kz.oyla.app.data.remote.dto.PromptKind) -> Unit,
+    val onAnswerHelp: (AnswerUiModel, kz.oyla.app.data.remote.dto.HelpLevel) -> Unit
+)
+
+private val compactActions = true
+
+private fun kz.oyla.app.data.remote.dto.HelpLevel.next() = when (this) {
+    kz.oyla.app.data.remote.dto.HelpLevel.SELF -> kz.oyla.app.data.remote.dto.HelpLevel.PROMPT
+    kz.oyla.app.data.remote.dto.HelpLevel.PROMPT -> kz.oyla.app.data.remote.dto.HelpLevel.HAND
+    kz.oyla.app.data.remote.dto.HelpLevel.HAND -> kz.oyla.app.data.remote.dto.HelpLevel.SELF
+}
+
+internal fun helpLabel(level: kz.oyla.app.data.remote.dto.HelpLevel) = when (level) {
+    kz.oyla.app.data.remote.dto.HelpLevel.SELF -> "Сам"
+    kz.oyla.app.data.remote.dto.HelpLevel.PROMPT -> "С подсказкой"
+    kz.oyla.app.data.remote.dto.HelpLevel.HAND -> "Рукой"
+}
+
+internal fun helpColor(level: kz.oyla.app.data.remote.dto.HelpLevel) = when (level) {
+    kz.oyla.app.data.remote.dto.HelpLevel.SELF -> kz.oyla.app.ui.theme.Oyla.HelpSelf
+    kz.oyla.app.data.remote.dto.HelpLevel.PROMPT -> kz.oyla.app.ui.theme.Oyla.HelpPrompt
+    kz.oyla.app.data.remote.dto.HelpLevel.HAND -> kz.oyla.app.ui.theme.Oyla.HelpHand
+}
+
+/** A tappable chip on an answer: tap cycles Сам → С подсказкой → Рукой. */
+@Composable
+private fun HelpBadge(level: kz.oyla.app.data.remote.dto.HelpLevel, onClick: () -> Unit) {
+    Text(
+        helpLabel(level), color = if (level == kz.oyla.app.data.remote.dto.HelpLevel.SELF) kz.oyla.app.ui.theme.Oyla.TealDeep else PultInk,
+        fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1,
+        modifier = Modifier.clip(RoundedCornerShape(50)).border(2.dp, helpColor(level), RoundedCornerShape(50)).clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    )
+}
+
+/**
+ * «Как помогаете»: how the next answer counts (on their own, with a prompt, hand over hand) and three prompts the
+ * tablet shows at once. A prompt marks the answer as prompted by itself.
+ */
+@Composable
+private fun HelpPanel(exercise: ExerciseUiState, help: HelpControls) {
+    val choice = exercise.exercise?.activityType in PROMPTABLE_CHOICE_TYPES
+    val optionCount = exercise.exercise?.options?.size ?: 0
+    val canReduce = choice && optionCount - exercise.reducedOptionIds.size > 2
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Как помогаете", color = PultInk, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(help.notice ?: "отметится у следующего ответа", color = if (help.notice != null) kz.oyla.app.ui.theme.Oyla.TealDeep else PultMuted,
+                fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(Color(0xFFF0F3F8)).padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            kz.oyla.app.data.remote.dto.HelpLevel.entries.forEach { level ->
+                val on = exercise.helpLevel == level
+                val bg by androidx.compose.animation.animateColorAsState(if (on) helpColor(level) else Color(0xFFF0F3F8), label = "help")
+                Text(
+                    helpLabel(level), color = if (on) Color.White else PultInk, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(50)).background(bg).clickable { help.onHelp(level) }.padding(vertical = 10.dp)
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            PromptButton("Подсветить", "✦", choice, Modifier.weight(1f)) { help.onPrompt(kz.oyla.app.data.remote.dto.PromptKind.GLOW) }
+            PromptButton("Повторить", "↻", true, Modifier.weight(1f)) { help.onPrompt(kz.oyla.app.data.remote.dto.PromptKind.REPEAT) }
+            PromptButton("Убрать лишнее", "−", canReduce, Modifier.weight(1f)) { help.onPrompt(kz.oyla.app.data.remote.dto.PromptKind.REDUCE) }
+        }
+    }
+}
+
+@Composable
+private fun PromptButton(title: String, glyph: String, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.height(42.dp).clip(RoundedCornerShape(12.dp)).background(if (enabled) Color(0xFFFFF3DC) else Color(0xFFF3F5FA))
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
+    ) {
+        Text(glyph, color = if (enabled) Color(0xFF8A5A00) else Color(0xFFB5BDCF), fontSize = 16.sp, fontWeight = FontWeight.Black)
+        Spacer(Modifier.width(5.dp))
+        Text(title, color = if (enabled) PultInk else Color(0xFFB5BDCF), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -360,7 +468,7 @@ internal class FlexibleControls(
 @Composable
 private fun SecondaryAction(title: String, caption: String, icon: androidx.compose.ui.graphics.vector.ImageVector, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
     Column(
-        modifier.height(78.dp).clip(RoundedCornerShape(14.dp)).background(Color.White).clickable(enabled = enabled, onClick = onClick).padding(4.dp),
+        modifier.height(if (compactActions) 60.dp else 78.dp).clip(RoundedCornerShape(14.dp)).background(Color.White).clickable(enabled = enabled, onClick = onClick).padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
     ) {
         val tint = if (enabled) PultBlue else Color(0xFFB5BDCF)

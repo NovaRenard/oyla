@@ -137,7 +137,7 @@ fun NumberBubbles(state: ExerciseUiState, interactive: Boolean, specialistView: 
     val wrongTick = state.latestAnswer?.takeIf { !it.isCorrect }?.attemptNumber ?: 0
     Row(Modifier.offset(0.u, top.u).size(1280.u, (side + 20).u), horizontalArrangement = Arrangement.spacedBy(34.u, Alignment.CenterHorizontally)) {
         numbers.forEachIndexed { i, option ->
-            val golden = option.id == solvedId || (specialistView && option.id == exercise.correctOptionId)
+            val golden = option.id == solvedId || (specialistView && option.id == exercise.correctOptionId) || option.id == state.glowOptionId
             val grow by animateFloatAsState(if (option.id == solvedId) 1.15f else 1f, spring(dampingRatio = .4f), label = "grow")
             Box(
                 Modifier.size(side.u).floating(amplitude = 8f, periodMs = 2800, delayMs = i * 400)

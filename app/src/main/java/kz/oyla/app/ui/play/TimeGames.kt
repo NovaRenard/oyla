@@ -86,7 +86,7 @@ fun ClockGame(state: ExerciseUiState, interactive: Boolean, specialistView: Bool
             }
         }
         options.forEachIndexed { i, option ->
-            val golden = option.id == solvedId || (specialistView && option.id == exercise.correctOptionId)
+            val golden = option.id == solvedId || (specialistView && option.id == exercise.correctOptionId) || option.id == state.glowOptionId
             At(ClockFace.buttonX(i, options.size).toInt(), ClockFace.BUTTON_TOP.toInt(), ClockFace.BUTTON_W.toInt(), ClockFace.BUTTON_H.toInt(),
                 Modifier.wiggle(if (option.id == wrongId) wrongTick else 0)) {
                 ChunkyButton(

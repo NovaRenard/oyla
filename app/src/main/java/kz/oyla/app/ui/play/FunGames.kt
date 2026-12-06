@@ -450,7 +450,7 @@ fun CountGame(state: ExerciseUiState, interactive: Boolean, specialistView: Bool
                         .graphicsLayer { scaleX = grow; scaleY = grow }
                         .clip(CircleShape)
                         .background(
-                            if (isSolved || (specialistView && option.id == exercise.correctOptionId)) Brush.radialGradient(listOf(Color(0xFFFFF6C8), Color(0xFFFFD54F), Color(0xFFFFB300)))
+                            if (isSolved || (specialistView && option.id == exercise.correctOptionId) || option.id == state.glowOptionId) Brush.radialGradient(listOf(Color(0xFFFFF6C8), Color(0xFFFFD54F), Color(0xFFFFB300)))
                             else Brush.radialGradient(listOf(Color.White, Color(0xFFD8F1FF), Color(0xFFA9DCF7)))
                         )
                         .semantics { contentDescription = option.label }

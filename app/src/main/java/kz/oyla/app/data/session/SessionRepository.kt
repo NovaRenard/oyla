@@ -181,6 +181,18 @@ class SessionRepository(
     suspend fun getSummary(session: SessionDetails): ExerciseActionResult<SessionSummaryResponse> =
         api.getSummary(session.sessionId, session.token).toExerciseResult("Не удалось загрузить итог занятия")
 
+    suspend fun setHelp(session: SessionDetails, request: kz.oyla.app.data.remote.dto.SetHelpRequest) =
+        api.setHelp(session.sessionId, session.token, request).toPlanResult("Не удалось отметить помощь")
+
+    suspend fun prompt(session: SessionDetails, request: kz.oyla.app.data.remote.dto.PromptRequest) =
+        api.prompt(session.sessionId, session.token, request).toPlanResult("Подсказка не отправлена")
+
+    suspend fun skillSummary(session: SessionDetails) =
+        api.skillSummary(session.sessionId, session.token).toPlanResult("Не удалось загрузить итог занятия")
+
+    suspend fun saveSkillMarks(session: SessionDetails, request: kz.oyla.app.data.remote.dto.SaveLessonMarksRequest) =
+        api.saveSkillMarks(session.sessionId, session.token, request).toPlanResult("Не удалось сохранить отметки")
+
     suspend fun clearActiveSession() = storage.clearActiveSession()
 
     /** Stores a server-assigned SaaS lesson locally only after the device-auth response succeeds. */

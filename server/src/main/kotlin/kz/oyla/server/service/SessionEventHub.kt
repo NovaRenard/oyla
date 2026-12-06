@@ -87,7 +87,8 @@ class SessionEventHub(private val json: Json) {
             selectedOptionId = answer.selectedOptionId, selectedOptionLabel = answer.selectedOptionLabel,
             isCorrect = answer.isCorrect, attemptNumber = answer.attemptNumber,
             responseTimeMs = answer.responseTimeMs, exerciseStatus = answer.exerciseStatus,
-            secondaryValue = answer.secondaryValue, progressDone = answer.progressDone, progressTotal = answer.progressTotal
+            secondaryValue = answer.secondaryValue, progressDone = answer.progressDone, progressTotal = answer.progressTotal,
+            attemptId = answer.attemptId, helpLevel = answer.helpLevel
         )
         publishToAll(sessionId, json.encodeToString(received))
         if (answer.exerciseStatus == kz.oyla.server.model.ExerciseStatus.COMPLETED) {
@@ -120,6 +121,8 @@ class SessionEventHub(private val json: Json) {
             totalExercises = state.totalExercises, planCompleted = true
         )))
     }
+
+    suspend fun publishPrompt(sessionId: UUID, event: kz.oyla.server.model.dto.PromptEvent) = publishToAll(sessionId, json.encodeToString(event))
 
     suspend fun publishWhiteboardStrokeStarted(sessionId: UUID, event: WhiteboardStrokeStartedEvent) = publishToAll(sessionId, json.encodeToString(event))
     suspend fun publishWhiteboardPoints(sessionId: UUID, event: WhiteboardStrokePointsEvent) = publishToAll(sessionId, json.encodeToString(event))

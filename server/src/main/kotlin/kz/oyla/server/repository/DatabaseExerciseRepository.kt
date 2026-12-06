@@ -149,14 +149,21 @@ class DatabaseExerciseRepository : ExerciseRepository {
     override suspend fun createAttempt(record: ExerciseAttemptRecord): Boolean = database {
         connection.prepareStatement(
             """INSERT INTO attempts (id, session_exercise_id, selected_option_id, attempt_number, is_correct,
-               response_time_ms, client_event_id, created_at, secondary_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+               response_time_ms, client_event_id, created_at, secondary_value, help_level) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT (client_event_id) DO NOTHING"""
         ).use { statement ->
             statement.setObject(1, record.id); statement.setObject(2, record.sessionExerciseId)
             statement.setString(3, record.selectedOptionId); statement.setInt(4, record.attemptNumber)
             statement.setBoolean(5, record.isCorrect); statement.setLong(6, record.responseTimeMs)
             statement.setObject(7, record.clientEventId); statement.setTimestamp(8, java.sql.Timestamp.from(record.createdAt))
-            statement.setString(9, record.secondaryValue)
+            statement.setString(9, record.secondaryValue); statement.setString(10, record.helpLevel.name)
+            statement.executeUpdate() == 1
+        }
+    }
+
+    override suspend fun updateAttemptHelp(attemptId: UUID, sessionExerciseId: UUID, help: kz.oyla.server.model.HelpLevel): Boolean = database {
+        connection.prepareStatement("UPDATE attempts SET help_level = ? WHERE id = ? AND session_exercise_id = ?").use { statement ->
+            statement.setString(1, help.name); statement.setObject(2, attemptId); statement.setObject(3, sessionExerciseId)
             statement.executeUpdate() == 1
         }
     }
@@ -202,7 +209,8 @@ class DatabaseExerciseRepository : ExerciseRepository {
         selectedOptionId = getString("selected_option_id"), attemptNumber = getInt("attempt_number"),
         isCorrect = getBoolean("is_correct"), responseTimeMs = getLong("response_time_ms"),
         clientEventId = getObject("client_event_id", UUID::class.java), createdAt = getTimestamp("created_at").toInstant(),
-        secondaryValue = getString("secondary_value")
+        secondaryValue = getString("secondary_value"),
+        helpLevel = kz.oyla.server.model.HelpLevel.valueOf(getString("help_level"))
     )
 
     private val connection: Connection get() = (TransactionManager.current().connection as JdbcConnectionImpl).connection

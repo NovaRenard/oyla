@@ -129,7 +129,7 @@ fun OylaNavGraph(
                     }
                 }
                 // One screen instead of the old step-by-step wizard: child + lesson → «Начать».
-                kz.oyla.app.ui.lesson.NewLessonScreen(
+                kz.oyla.app.ui.lesson.SpecialistHubScreen(
                     viewModel = lessonLaunchViewModel,
                     centerName = centerName,
                     onOpenSettings = {

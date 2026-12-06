@@ -42,6 +42,9 @@ interface CrmSkillSource {
     suspend fun isLinked(centerId: UUID, childId: UUID): Boolean
     /** Throws [ApiException] when the child is not linked or the CRM cannot be reached. */
     suspend fun childAblls(centerId: UUID, childId: UUID): CrmChildAblls
+    /** Sends a lesson's marks (CRM skill number → score); throws [ApiException] when the CRM cannot take them. */
+    suspend fun pushLessonScores(centerId: UUID, childId: UUID, push: kz.oyla.server.integration.CrmScoresPush): kz.oyla.server.integration.CrmScoresPushResult =
+        throw ApiException.integrationNotConnected()
 }
 
 /**
@@ -91,14 +94,27 @@ class SkillService(
 
     suspend fun profile(context: CenterContext, childId: UUID): ChildSkillProfileDto {
         requireChild(context, childId)
+        return profile(context.center.id, childId)
+    }
+
+    /** The same profile for the specialist tablet of the centre. */
+    suspend fun deviceProfile(centerId: UUID, childId: UUID): ChildSkillProfileDto {
+        tenants.findChild(centerId, childId) ?: throw ApiException.childNotFound()
+        return profile(centerId, childId)
+    }
+
+    /** Skill links of the given exercises, for the tablet's game catalogue. */
+    suspend fun skillIdsOf(exerciseIds: List<UUID>): Map<UUID, List<String>> = skills.exerciseSkills(exerciseIds).mapValues { (_, ids) -> ids.map(UUID::toString) }
+
+    private suspend fun profile(centerId: UUID, childId: UUID): ChildSkillProfileDto {
         val catalog = skills.listSkills()
-        val assessments = skills.listAssessments(context.center.id, childId)
+        val assessments = skills.listAssessments(centerId, childId)
         val current = scores(assessments)
         val before = scores(assessments.drop(1))
-        val goals = skills.listGoals(context.center.id, childId)
+        val goals = skills.listGoals(centerId, childId)
         val goalSkillIds = goals.filter { it.status == SkillGoalStatus.ACTIVE }.map { it.skillId }.toSet()
         val since = clock.instant().minus(practiceWindow)
-        val practice = skills.practice(context.center.id, childId, since)
+        val practice = skills.practice(centerId, childId, since)
         val byDomain = catalog.groupBy { it.domain }
         val compare = assessments.size >= 2
         val categories = skills.listDomains().map { domain ->
@@ -122,10 +138,10 @@ class SkillService(
                 }
             )
         }
-        val names = specialistNames(context, assessments.take(2))
+        val names = specialistNames(centerId, assessments.take(2))
         return ChildSkillProfileDto(childId.toString(), categories, assessments.getOrNull(0)?.summary(names), assessments.getOrNull(1)?.summary(names),
             goals.filter { it.status == SkillGoalStatus.ACTIVE }.mapNotNull { it.toDto(catalog) }, since.toString(),
-            crm?.isLinked(context.center.id, childId) == true)
+            crm?.isLinked(centerId, childId) == true)
     }
 
     suspend fun assessments(context: CenterContext, childId: UUID): List<SkillAssessmentSummaryDto> {
@@ -286,9 +302,10 @@ class SkillService(
         tenants.findChild(context.center.id, childId) ?: throw ApiException.childNotFound()
     }
 
-    private suspend fun specialistNames(context: CenterContext, records: List<SkillAssessmentRecord>): Map<UUID, String> =
+    private suspend fun specialistNames(context: CenterContext, records: List<SkillAssessmentRecord>): Map<UUID, String> = specialistNames(context.center.id, records)
+    private suspend fun specialistNames(centerId: UUID, records: List<SkillAssessmentRecord>): Map<UUID, String> =
         records.mapNotNull { it.specialistId }.distinct().mapNotNull { id ->
-            tenants.findSpecialist(context.center.id, id)?.let { id to listOfNotNull(it.firstName, it.lastName).joinToString(" ") }
+            tenants.findSpecialist(centerId, id)?.let { id to listOfNotNull(it.firstName, it.lastName).joinToString(" ") }
         }.toMap()
 
     private fun centerZone(context: CenterContext): ZoneId = runCatching { ZoneId.of(context.center.timezone) }.getOrDefault(ZoneId.of("UTC"))

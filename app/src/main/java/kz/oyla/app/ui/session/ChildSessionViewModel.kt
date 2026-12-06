@@ -269,6 +269,15 @@ class ChildSessionViewModel(
             "EXERCISE_STARTED" -> applyExerciseEvent(event, requestAudio = true)
             "ANSWER_RECEIVED", "EXERCISE_COMPLETED" -> applyExerciseEvent(event)
             "WHITEBOARD_STROKE_STARTED", "WHITEBOARD_STROKE_POINTS", "WHITEBOARD_STROKE_COMPLETED", "WHITEBOARD_CLEARED", "WHITEBOARD_UNDONE", "WHITEBOARD_CHILD_PERMISSION_CHANGED" -> applyWhiteboardEvent(event)
+            "PROMPT" -> setExercise { ex ->
+                if (event.sessionExerciseId != null && event.sessionExerciseId != ex.sessionExerciseId) return@setExercise ex
+                when (event.kind) {
+                    kz.oyla.app.data.remote.dto.PromptKind.GLOW -> ex.copy(glowOptionId = event.optionIds.firstOrNull(), glowRequest = ex.glowRequest + 1)
+                    kz.oyla.app.data.remote.dto.PromptKind.REPEAT -> ex.copy(playInstructionRequest = ex.playInstructionRequest + 1)
+                    kz.oyla.app.data.remote.dto.PromptKind.REDUCE -> ex.copy(reducedOptionIds = (ex.reducedOptionIds + event.optionIds).distinct())
+                    null -> ex
+                }
+            }
             "EXERCISE_PLAN_COMPLETED" -> setExercise { it.copy(
                 planCompleted = true, feedbackMessage = "Все задания выполнены!\nОтличная работа!", isAnswerPending = false, pendingOptionId = null
             ) }
@@ -326,7 +335,10 @@ class ChildSessionViewModel(
                 solvedOptionIds = event.solvedOptionIds?.let { ids -> (base.solvedOptionIds + ids).distinct() } ?: base.solvedOptionIds,
                 answerLog = answer?.let(base.answerLog::withAnswer) ?: base.answerLog,
                 feedbackMessage = completedFeedback,
-                playInstructionRequest = base.playInstructionRequest + if (requestAudio) 1 else 0
+                playInstructionRequest = base.playInstructionRequest + if (requestAudio) 1 else 0,
+                reducedOptionIds = event.reducedOptionIds ?: base.reducedOptionIds,
+                // The lit card goes dark once the child has answered right.
+                glowOptionId = if (answer?.isCorrect == true) null else base.glowOptionId
             )
         }
         event.startedAt?.let(::startElapsedTicker)

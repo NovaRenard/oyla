@@ -55,6 +55,11 @@ interface DeviceAuthGateway {
     suspend fun saveTemplate(deviceToken: String, request: SaveDeviceTemplateRequest): NetworkResult<DeviceLessonTemplate> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
     /** 404 on servers without the skill map: the tablet then shows no goals. */
     suspend fun goalPlan(deviceToken: String, childId: String): NetworkResult<GoalPlan> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
+    /** The child's whole ABLLS map with scores; 404 on servers without it. */
+    suspend fun childSkills(deviceToken: String, childId: String): NetworkResult<kz.oyla.app.data.remote.dto.ChildSkillProfile> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
+    suspend fun childrenFlowers(deviceToken: String): NetworkResult<List<kz.oyla.app.data.remote.dto.ChildFlower>> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
+    suspend fun updateTemplate(deviceToken: String, templateId: String, request: SaveDeviceTemplateRequest): NetworkResult<DeviceLessonTemplate> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
+    suspend fun deleteTemplate(deviceToken: String, templateId: String, specialistId: String): NetworkResult<Unit> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
 }
 
 /**
@@ -125,6 +130,28 @@ class DeviceAuthApiClient(
 
     override suspend fun saveTemplate(deviceToken: String, request: SaveDeviceTemplateRequest): NetworkResult<DeviceLessonTemplate> = authenticated(deviceToken) {
         requestJson(HttpMethod.Post, "/api/v1/device-data/lesson-templates", request)
+    }
+
+    override suspend fun childSkills(deviceToken: String, childId: String): NetworkResult<kz.oyla.app.data.remote.dto.ChildSkillProfile> = authenticated(deviceToken) {
+        getWithRetry("/api/v1/device-data/children/$childId/skills")
+    }
+
+    override suspend fun childrenFlowers(deviceToken: String): NetworkResult<List<kz.oyla.app.data.remote.dto.ChildFlower>> = authenticated(deviceToken) {
+        getWithRetry("/api/v1/device-data/children-flowers")
+    }
+
+    override suspend fun updateTemplate(deviceToken: String, templateId: String, request: SaveDeviceTemplateRequest): NetworkResult<DeviceLessonTemplate> = authenticated(deviceToken) {
+        requestJson(HttpMethod.Put, "/api/v1/device-data/lesson-templates/$templateId", request)
+    }
+
+    override suspend fun deleteTemplate(deviceToken: String, templateId: String, specialistId: String): NetworkResult<Unit> = authenticated(deviceToken) {
+        try {
+            val response = client.request("${baseUrl.trimEnd('/')}/api/v1/device-data/lesson-templates/$templateId?specialistId=$specialistId") { method = HttpMethod.Delete }
+            if (response.status.value in 200..299) NetworkResult.Success(Unit) else {
+                val error = runCatching { response.body<SaasErrorResponse>().error }.getOrNull()
+                NetworkResult.HttpError(response.status.value, error?.code, error?.message)
+            }
+        } catch (_: Exception) { NetworkResult.NetworkError }
     }
 
     private suspend fun <T> authenticated(deviceToken: String, request: suspend () -> NetworkResult<T>): NetworkResult<T> =

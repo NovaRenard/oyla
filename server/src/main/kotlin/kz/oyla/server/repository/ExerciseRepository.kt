@@ -48,7 +48,9 @@ data class ExerciseAttemptRecord(
     val clientEventId: UUID,
     val createdAt: Instant,
     /** MEMORY: second card option id; SORT: target group "A"/"B"; SHADOW: shadow option id; null otherwise. */
-    val secondaryValue: String? = null
+    val secondaryValue: String? = null,
+    /** The help the specialist gave before this answer. */
+    val helpLevel: kz.oyla.server.model.HelpLevel = kz.oyla.server.model.HelpLevel.SELF
 )
 
 interface ExerciseRepository {
@@ -72,4 +74,6 @@ interface ExerciseRepository {
     suspend fun findAttempts(sessionExerciseId: UUID): List<ExerciseAttemptRecord>
     suspend fun countAttempts(sessionExerciseId: UUID): Int
     suspend fun createAttempt(record: ExerciseAttemptRecord): Boolean
+    /** The specialist corrects the help of an answer already given. */
+    suspend fun updateAttemptHelp(attemptId: UUID, sessionExerciseId: UUID, help: kz.oyla.server.model.HelpLevel): Boolean
 }

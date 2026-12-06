@@ -58,6 +58,10 @@ interface OylaApi {
     suspend fun insertExercises(sessionId: String, token: String, request: InsertPlanItemsRequest): NetworkResult<ExerciseStateResponse> = NetworkResult.HttpError(501)
     suspend fun repeatExercise(sessionId: String, token: String, request: RepeatExerciseRequest): NetworkResult<ExerciseStateResponse> = NetworkResult.HttpError(501)
     suspend fun gotoExercise(sessionId: String, token: String, request: GotoExerciseRequest): NetworkResult<ExerciseStateResponse> = NetworkResult.HttpError(501)
+    suspend fun setHelp(sessionId: String, token: String, request: kz.oyla.app.data.remote.dto.SetHelpRequest): NetworkResult<kz.oyla.app.data.remote.dto.HelpStateResponse> = NetworkResult.HttpError(501)
+    suspend fun prompt(sessionId: String, token: String, request: kz.oyla.app.data.remote.dto.PromptRequest): NetworkResult<kz.oyla.app.data.remote.dto.PromptEventDto> = NetworkResult.HttpError(501)
+    suspend fun skillSummary(sessionId: String, token: String): NetworkResult<kz.oyla.app.data.remote.dto.LessonMarksSummary> = NetworkResult.HttpError(501)
+    suspend fun saveSkillMarks(sessionId: String, token: String, request: kz.oyla.app.data.remote.dto.SaveLessonMarksRequest): NetworkResult<kz.oyla.app.data.remote.dto.LessonMarksResult> = NetworkResult.HttpError(501)
 }
 
 class OylaApiClient(
@@ -149,6 +153,19 @@ class OylaApiClient(
     override suspend fun gotoExercise(sessionId: String, token: String, request: GotoExerciseRequest) = requestJsonAuth<ExerciseStateResponse, GotoExerciseRequest>(
         "/api/v1/sessions/$sessionId/exercise/goto", token, request
     )
+
+    override suspend fun setHelp(sessionId: String, token: String, request: kz.oyla.app.data.remote.dto.SetHelpRequest) =
+        requestJsonAuth<kz.oyla.app.data.remote.dto.HelpStateResponse, kz.oyla.app.data.remote.dto.SetHelpRequest>("/api/v1/sessions/$sessionId/exercise/help", token, request)
+
+    override suspend fun prompt(sessionId: String, token: String, request: kz.oyla.app.data.remote.dto.PromptRequest) =
+        requestJsonAuth<kz.oyla.app.data.remote.dto.PromptEventDto, kz.oyla.app.data.remote.dto.PromptRequest>("/api/v1/sessions/$sessionId/exercise/prompt", token, request)
+
+    override suspend fun skillSummary(sessionId: String, token: String): NetworkResult<kz.oyla.app.data.remote.dto.LessonMarksSummary> = request {
+        client.get("${baseUrl.trimEnd('/')}/api/v1/sessions/$sessionId/skill-summary") { header(HttpHeaders.Authorization, "Bearer $token") }
+    }
+
+    override suspend fun saveSkillMarks(sessionId: String, token: String, request: kz.oyla.app.data.remote.dto.SaveLessonMarksRequest) =
+        requestJsonAuth<kz.oyla.app.data.remote.dto.LessonMarksResult, kz.oyla.app.data.remote.dto.SaveLessonMarksRequest>("/api/v1/sessions/$sessionId/skill-marks", token, request)
 
     private suspend fun postNoContent(path: String, token: String): NetworkResult<Unit> = try {
         val response = client.post("${baseUrl.trimEnd('/')}$path") { header(HttpHeaders.Authorization, "Bearer $token") }

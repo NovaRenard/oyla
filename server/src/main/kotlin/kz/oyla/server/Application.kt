@@ -5,6 +5,7 @@ import kz.oyla.server.repository.InMemorySkillRepository
 import kz.oyla.server.repository.SkillRepository
 import kz.oyla.server.routes.skillRoutes
 import kz.oyla.server.service.SkillService
+import kz.oyla.server.service.LessonMarksService
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -136,6 +137,7 @@ fun Application.module(
     val contentService = ContentService(content, tenants, LocalMediaStorage(), clock, skills = skillStore)
     val skillService = SkillService(skillStore, tenants, content, clock, crm = integrationService)
     val lessonService = LessonService(tenants, repository, exerciseService, contentService, saasConfig, clock = clock)
+    val lessonMarksService = LessonMarksService(skillStore, exercises, repository, tenants, integrationService, clock)
     val limiter = activationRateLimiter ?: ActivationRateLimiter(clock)
 
     install(CallLogging) {
@@ -170,11 +172,11 @@ fun Application.module(
     }
     routing {
         healthRoutes()
-        sessionRoutes(sessionService, exerciseService, eventHub, lessonService, contentService)
+        sessionRoutes(sessionService, exerciseService, eventHub, lessonService, contentService, lessonMarksService)
         sessionWebSocketRoutes(sessionService, exerciseService, whiteboardService, eventHub, json)
         contentRoutes(saasService, contentService)
         skillRoutes(saasService, skillService)
-        saasRoutes(saasService, lessonService, contentService, limiter, integrationService, skillService)
+        saasRoutes(saasService, lessonService, contentService, limiter, integrationService, skillService, lessonMarksService)
     }
 }
 

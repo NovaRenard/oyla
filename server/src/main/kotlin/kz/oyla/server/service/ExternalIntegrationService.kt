@@ -168,6 +168,21 @@ class ExternalIntegrationService(
             }
         }
     }
+    override suspend fun pushLessonScores(centerId: UUID, childId: UUID, push: kz.oyla.server.integration.CrmScoresPush): kz.oyla.server.integration.CrmScoresPushResult {
+        val integration = activeIntegration(centerId)
+        val source = repository.childSource(centerId, childId)?.takeIf { it.integrationId == integration.id } ?: throw ApiException.conflict("Ребёнок не связан с CRM")
+        rateLimit(centerId, "ablls-push", 30)
+        return when (val result = client.pushAbllsScores(integration.baseUrl, decrypt(integration), source.externalId, push)) {
+            is ExternalCrmResult.Success -> {
+                log.info("CRM ABLLS push centerId={} integrationId={} httpStatus={} durationMs={} scores={}", centerId, integration.id, result.httpStatus, result.durationMillis, push.scores.size)
+                result.value ?: throw ApiException.conflict("CRM не приняла отметки: ребёнок не передан в Ойлу или ABLLS выключен")
+            }
+            is ExternalCrmResult.Failure -> {
+                log.warn("CRM ABLLS push failed centerId={} integrationId={} result={}", centerId, integration.id, result.status)
+                throw ApiException.crmConnectionFailed(result.status.name)
+            }
+        }
+    }
     suspend fun clearCrmArchiveOrigin(centerId: UUID, childId: UUID, now: Instant) = repository.clearCrmArchiveOrigin(centerId, childId, now)
 
     private suspend fun managementContext(userId: UUID, centerId: UUID?) = saas.requireCenterContext(userId, centerId, ManagementRoles)

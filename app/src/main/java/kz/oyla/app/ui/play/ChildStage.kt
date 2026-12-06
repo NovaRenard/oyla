@@ -42,6 +42,11 @@ fun ExerciseStage(
     modifier: Modifier = Modifier,
     calm: Boolean = false
 ) {
+    // «Убрать лишнее»: the cards the specialist took away leave the table on both screens.
+    @Suppress("NAME_SHADOWING")
+    val state = if (state.reducedOptionIds.isEmpty()) state else state.copy(
+        exercise = state.exercise?.let { ex -> ex.copy(options = ex.options.filterNot { it.id in state.reducedOptionIds && it.isTarget != true }) }
+    )
     val exercise = state.exercise
     val type = exercise?.activityType
     val interactive = !specialistView && state.exerciseStatus == ExerciseUiStatus.RUNNING && !state.isAnswerPending

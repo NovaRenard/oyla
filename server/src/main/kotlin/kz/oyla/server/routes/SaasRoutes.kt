@@ -13,6 +13,7 @@ import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
+import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import java.util.UUID
 import kz.oyla.server.config.WebUserPrincipal
@@ -38,7 +39,7 @@ import kz.oyla.server.service.ContentService
 import kz.oyla.server.service.ExternalIntegrationService
 import kz.oyla.server.util.ActivationRateLimiter
 
-fun Route.saasRoutes(service: SaasService, lessons: LessonService, content: ContentService, activationRateLimiter: ActivationRateLimiter, integrations: ExternalIntegrationService, skills: kz.oyla.server.service.SkillService) {
+fun Route.saasRoutes(service: SaasService, lessons: LessonService, content: ContentService, activationRateLimiter: ActivationRateLimiter, integrations: ExternalIntegrationService, skills: kz.oyla.server.service.SkillService, marks: kz.oyla.server.service.LessonMarksService) {
     route("/api/v1/auth") {
         post("/register-center") {
             if (!service.publicRegistrationAllowed) throw ApiException.registrationDisabled()
@@ -247,9 +248,32 @@ fun Route.saasRoutes(service: SaasService, lessons: LessonService, content: Cont
                 val centerId = service.specialistDeviceCenter(device)
                 call.respond(HttpStatusCode.Created, content.createDeviceTemplate(centerId, device.id, call.receive<kz.oyla.server.model.dto.SaveDeviceTemplateRequest>()))
             }
+            put("/lesson-templates/{id}") {
+                val device = call.devicePrincipal().device
+                val centerId = service.specialistDeviceCenter(device)
+                call.respond(content.updateDeviceTemplate(centerId, device.id, call.uuidParameter("id"), call.receive<kz.oyla.server.model.dto.SaveDeviceTemplateRequest>()))
+            }
+            delete("/lesson-templates/{id}") {
+                val device = call.devicePrincipal().device
+                val centerId = service.specialistDeviceCenter(device)
+                content.archiveDeviceTemplate(centerId, device.id, call.uuidParameter("id"), call.request.queryParameters["specialistId"])
+                call.respond(HttpStatusCode.NoContent)
+            }
             get("/game-catalog") {
                 val device = call.devicePrincipal().device
-                call.respond(content.deviceGameCatalog(service.specialistDeviceCenter(device)))
+                val games = content.deviceGameCatalog(service.specialistDeviceCenter(device))
+                val links = skills.skillIdsOf(games.mapNotNull { runCatching { UUID.fromString(it.id) }.getOrNull() })
+                call.respond(games.map { game -> game.copy(skillIds = links[UUID.fromString(game.id)].orEmpty()) })
+            }
+            get("/children/{childId}/skills") {
+                val device = call.devicePrincipal().device
+                call.respond(skills.deviceProfile(service.specialistDeviceCenter(device), call.uuidParameter("childId")))
+            }
+            get("/children-flowers") {
+                val device = call.devicePrincipal().device
+                val centerId = service.specialistDeviceCenter(device)
+                val children = service.deviceChildren(device).map { UUID.fromString(it.id) }
+                call.respond(marks.flowers(centerId, children))
             }
             get("/children/{childId}/goal-plan") {
                 val device = call.devicePrincipal().device

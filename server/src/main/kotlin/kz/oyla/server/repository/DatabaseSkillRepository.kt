@@ -82,7 +82,8 @@ class DatabaseSkillRepository : SkillRepository {
                         result.getObject("id", UUID::class.java), result.getObject("center_id", UUID::class.java), result.getObject("child_id", UUID::class.java),
                         result.getObject("assessed_on", java.time.LocalDate::class.java), result.getObject("specialist_id", UUID::class.java),
                         result.getObject("created_by_user_id", UUID::class.java), result.getString("note"), result.getTimestamp("created_at").toInstant(), emptyMap(),
-                        SkillAssessmentSource.valueOf(result.getString("source")), result.getString("external_ref")
+                        SkillAssessmentSource.valueOf(result.getString("source")), result.getString("external_ref"),
+                        result.getObject("session_id", UUID::class.java)
                     ))
                 }
             }
@@ -104,12 +105,12 @@ class DatabaseSkillRepository : SkillRepository {
 
     override suspend fun insertAssessment(record: SkillAssessmentRecord) = database {
         connection.prepareStatement(
-            """INSERT INTO child_skill_assessments (id, center_id, child_id, assessed_on, specialist_id, created_by_user_id, note, created_at, source, external_ref)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+            """INSERT INTO child_skill_assessments (id, center_id, child_id, assessed_on, specialist_id, created_by_user_id, note, created_at, source, external_ref, session_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
         ).use { statement ->
             statement.setObject(1, record.id); statement.setObject(2, record.centerId); statement.setObject(3, record.childId); statement.setObject(4, record.assessedOn)
             statement.setObject(5, record.specialistId); statement.setObject(6, record.createdByUserId); statement.setString(7, record.note); statement.setInstant(8, record.createdAt)
-            statement.setString(9, record.source.name); statement.setString(10, record.externalRef)
+            statement.setString(9, record.source.name); statement.setString(10, record.externalRef); statement.setObject(11, record.sessionId)
             statement.executeUpdate()
         }
         connection.prepareStatement("INSERT INTO child_skill_scores (assessment_id, skill_id, score) VALUES (?, ?, ?)").use { statement ->

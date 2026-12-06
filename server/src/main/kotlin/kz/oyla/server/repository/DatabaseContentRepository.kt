@@ -107,21 +107,21 @@ class DatabaseContentRepository : ContentRepository {
     }
 
     override suspend fun insertTemplate(record: LessonTemplateRecord): LessonTemplateRecord = database {
-        connection.prepareStatement("""INSERT INTO lesson_templates (id,center_id,ownership,name,description,status,created_at,updated_at)
-            VALUES (?,?,?,?,?,?,?,?)""").use { statement ->
+        connection.prepareStatement("""INSERT INTO lesson_templates (id,center_id,ownership,name,description,status,created_at,updated_at,author_specialist_id)
+            VALUES (?,?,?,?,?,?,?,?,?)""").use { statement ->
             statement.setObject(1,record.id); statement.setObject(2,record.centerId); statement.setString(3,record.ownership.name); statement.setString(4,record.name); statement.setString(5,record.description)
-            statement.setString(6,record.status.name); statement.setInstant(7,record.createdAt); statement.setInstant(8,record.updatedAt); statement.executeUpdate()
-        }; connection.insertTemplateItems(record.id, record.items.map { it.exerciseId }); record
+            statement.setString(6,record.status.name); statement.setInstant(7,record.createdAt); statement.setInstant(8,record.updatedAt); statement.setObject(9,record.authorSpecialistId); statement.executeUpdate()
+        }; connection.insertTemplateItems(record.id, record.items.map { it.exerciseId }, record.items.map { it.level }); record
     }
     override suspend fun updateTemplate(record: LessonTemplateRecord): Boolean = database {
         connection.prepareStatement("UPDATE lesson_templates SET name=?,description=?,status=?,updated_at=? WHERE id=? AND center_id=? AND ownership='CENTER'").use { statement ->
             statement.setString(1,record.name); statement.setString(2,record.description); statement.setString(3,record.status.name); statement.setInstant(4,record.updatedAt); statement.setObject(5,record.id); statement.setObject(6,record.centerId); statement.executeUpdate()==1
         }
     }
-    override suspend fun replaceTemplateItems(templateId: UUID, items: List<UUID>): Boolean = database {
+    override suspend fun replaceTemplateItems(templateId: UUID, items: List<UUID>, levels: List<Int?>): Boolean = database {
         connection.prepareStatement("SELECT 1 FROM lesson_templates WHERE id=? AND ownership='CENTER' FOR UPDATE").use { it.setObject(1,templateId); it.executeQuery().use { rows -> if(!rows.next()) return@database false } }
         connection.prepareStatement("DELETE FROM lesson_template_items WHERE template_id=?").use { it.setObject(1,templateId); it.executeUpdate() }
-        connection.insertTemplateItems(templateId,items); true
+        connection.insertTemplateItems(templateId,items,levels); true
     }
 
     override suspend fun insertMedia(asset: MediaAssetRecord): MediaAssetRecord = database {
@@ -169,10 +169,11 @@ class DatabaseContentRepository : ContentRepository {
             statement.setBoolean(7, config.allowEraser); statement.setBoolean(8, config.allowClear); statement.setString(9, config.traceTemplate); statement.executeUpdate()
         }
     }
-    private fun Connection.insertTemplateItems(templateId: UUID, items: List<UUID>) {
+    private fun Connection.insertTemplateItems(templateId: UUID, items: List<UUID>, levels: List<Int?> = emptyList()) {
         if(items.isEmpty()) return
-        prepareStatement("INSERT INTO lesson_template_items (id,template_id,exercise_id,position) VALUES (?,?,?,?)").use { statement -> items.forEachIndexed { index,item ->
-            statement.setObject(1,UUID.randomUUID());statement.setObject(2,templateId);statement.setObject(3,item);statement.setInt(4,index+1);statement.addBatch()
+        prepareStatement("INSERT INTO lesson_template_items (id,template_id,exercise_id,position,level) VALUES (?,?,?,?,?)").use { statement -> items.forEachIndexed { index,item ->
+            statement.setObject(1,UUID.randomUUID());statement.setObject(2,templateId);statement.setObject(3,item);statement.setInt(4,index+1)
+            levels.getOrNull(index)?.let { statement.setShort(5,it.toShort()) } ?: statement.setNull(5,java.sql.Types.SMALLINT);statement.addBatch()
         }; statement.executeBatch() }
     }
     private fun Connection.findMedia(sql:String, bind: java.sql.PreparedStatement.()->Unit): MediaAssetRecord? = prepareStatement(sql).use { statement -> statement.bind();statement.executeQuery().use { rows -> if(rows.next()) rows.toMedia() else null } }
@@ -180,8 +181,8 @@ class DatabaseContentRepository : ContentRepository {
     private fun ResultSet.toExercise(options:List<ContentExerciseOptionRecord>, whiteboardConfig: WhiteboardExerciseConfig?) = ContentExerciseRecord(getObject("id",UUID::class.java),getObject("center_id",UUID::class.java),ContentOwnership.valueOf(getString("ownership")),ActivityType.valueOf(getString("activity_type")),getString("title"),getString("instruction_text"),getObject("instruction_audio_asset_id",UUID::class.java),getString("local_audio_asset_key"),ContentStatus.valueOf(getString("status")),getTimestamp("created_at").toInstant(),getTimestamp("updated_at").toInstant(),options,whiteboardConfig,getString("legacy_key"),
         getString("game_config")?.let { json.decodeFromString<GameExerciseConfig>(it) })
     private fun ResultSet.toOption() = ContentExerciseOptionRecord(getObject("id",UUID::class.java),getObject("exercise_id",UUID::class.java),getString("label"),getObject("image_asset_id",UUID::class.java),getString("local_image_asset_key"),getInt("sort_order"),getBoolean("is_correct"),getString("group_key"),getInt("sequence_index").takeIf { !wasNull() })
-    private fun ResultSet.toTemplate(items:List<LessonTemplateItemRecord>) = LessonTemplateRecord(getObject("id",UUID::class.java),getObject("center_id",UUID::class.java),ContentOwnership.valueOf(getString("ownership")),getString("name"),getString("description"),ContentStatus.valueOf(getString("status")),getTimestamp("created_at").toInstant(),getTimestamp("updated_at").toInstant(),items)
-    private fun ResultSet.toTemplateItem() = LessonTemplateItemRecord(getObject("id",UUID::class.java),getObject("template_id",UUID::class.java),getObject("exercise_id",UUID::class.java),getInt("position"))
+    private fun ResultSet.toTemplate(items:List<LessonTemplateItemRecord>) = LessonTemplateRecord(getObject("id",UUID::class.java),getObject("center_id",UUID::class.java),ContentOwnership.valueOf(getString("ownership")),getString("name"),getString("description"),ContentStatus.valueOf(getString("status")),getTimestamp("created_at").toInstant(),getTimestamp("updated_at").toInstant(),items,getObject("author_specialist_id",UUID::class.java))
+    private fun ResultSet.toTemplateItem() = LessonTemplateItemRecord(getObject("id",UUID::class.java),getObject("template_id",UUID::class.java),getObject("exercise_id",UUID::class.java),getInt("position"),getObject("level")?.let { (it as Number).toInt() })
     private fun ResultSet.toMedia() = MediaAssetRecord(getObject("id",UUID::class.java),getObject("center_id",UUID::class.java),ContentOwnership.valueOf(getString("ownership")),MediaType.valueOf(getString("type")),getString("storage_key"),getString("original_filename"),getString("mime_type"),getLong("size_bytes"),getTimestamp("created_at").toInstant())
     private fun ResultSet.toWhiteboardConfig() = WhiteboardExerciseConfig(
         backgroundAssetId = getObject("background_asset_id", UUID::class.java)?.toString(),

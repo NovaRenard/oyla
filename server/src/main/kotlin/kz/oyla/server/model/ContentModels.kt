@@ -164,7 +164,9 @@ data class LessonTemplateItemRecord(
     val id: UUID,
     val templateId: UUID,
     val exerciseId: UUID,
-    val position: Int
+    val position: Int,
+    /** Difficulty 1–3 of a generated game; null keeps the exercise's own. */
+    val level: Int? = null
 )
 
 data class LessonTemplateRecord(
@@ -176,7 +178,9 @@ data class LessonTemplateRecord(
     val status: ContentStatus,
     val createdAt: Instant,
     val updatedAt: Instant,
-    val items: List<LessonTemplateItemRecord> = emptyList()
+    val items: List<LessonTemplateItemRecord> = emptyList(),
+    /** Set for a lesson saved on the specialist tablet: only its author changes or removes it there. */
+    val authorSpecialistId: UUID? = null
 )
 
 /** Immutable definition stored with each managed session rather than looking up mutable content. */

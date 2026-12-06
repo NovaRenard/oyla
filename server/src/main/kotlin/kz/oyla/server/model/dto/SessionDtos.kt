@@ -133,7 +133,23 @@ data class AnswerReceivedEvent(
     val exerciseStatus: ExerciseStatus,
     val secondaryValue: String? = null,
     val progressDone: Int = 0,
-    val progressTotal: Int = 0
+    val progressTotal: Int = 0,
+    val attemptId: String? = null,
+    val helpLevel: kz.oyla.server.model.HelpLevel = kz.oyla.server.model.HelpLevel.SELF
+)
+
+/**
+ * A prompt from the specialist. GLOW: light up [optionIds] (the answer); REDUCE: take [optionIds] (a wrong card)
+ * away; REPEAT: say the task again. The specialist tablet gets it too, with the help level the next answer will carry.
+ */
+@Serializable
+data class PromptEvent(
+    val type: String = "PROMPT",
+    val sessionId: String,
+    val sessionExerciseId: String,
+    val kind: kz.oyla.server.model.PromptKind,
+    val optionIds: List<String> = emptyList(),
+    val helpLevel: kz.oyla.server.model.HelpLevel = kz.oyla.server.model.HelpLevel.PROMPT
 )
 
 @Serializable

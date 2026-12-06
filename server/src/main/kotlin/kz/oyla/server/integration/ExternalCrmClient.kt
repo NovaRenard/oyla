@@ -37,7 +37,21 @@ interface ExternalCrmClient {
     suspend fun listChildren(baseUrl: String, apiKey: String): ExternalCrmResult<List<ExternalCrmChild>>
     /** The child's ABLLS state; Success(null) when the CRM answers 404 (unknown child, not exported, ABLLS off). */
     suspend fun childAblls(baseUrl: String, apiKey: String, externalChildId: String): ExternalCrmResult<CrmChildAblls?>
+    /**
+     * Writes a lesson's marks into the child's current CRM assessment (marked as coming from Oyla). The CRM
+     * keeps one write per [CrmScoresPush.lessonId], so a repeat replaces it. Success(null) when the CRM answers 404.
+     */
+    suspend fun pushAbllsScores(baseUrl: String, apiKey: String, externalChildId: String, push: CrmScoresPush): ExternalCrmResult<CrmScoresPushResult?> =
+        ExternalCrmResult.Failure(CrmConnectionTestStatus.INVALID_RESPONSE)
 }
+
+/** [scores]: CRM skill number → score 0–4. */
+data class CrmScoresPush(val lessonId: String, val lessonDate: LocalDate, val scores: Map<Int, Int>, val comment: String?)
+data class CrmScoresPushResult(val assessmentId: String, val updated: Int)
+
+@Serializable internal data class ExternalCrmScoreInDto(val skillId: Int, val score: Int, val comment: String? = null)
+@Serializable internal data class ExternalCrmScoresPushDto(val lessonId: String, val lessonDate: String, val scores: List<ExternalCrmScoreInDto>)
+@Serializable internal data class ExternalCrmScoresPushResultDto(val assessmentId: String, val updated: Int)
 
 @Serializable internal data class ExternalCrmAssessmentRefDto(val id: String, val date: String, val updatedAt: String? = null)
 @Serializable internal data class ExternalCrmScoreDto(val skillId: Int, val score: Int, val source: String? = null, val scoredAt: String? = null)
@@ -83,7 +97,20 @@ class SecureExternalCrmClient(
         }
     }
 
-    private suspend fun <T> request(baseUrl: String, apiKey: String, path: String, notFound: (() -> T)? = null, decode: (String) -> T): ExternalCrmResult<T> {
+    override suspend fun pushAbllsScores(baseUrl: String, apiKey: String, externalChildId: String, push: CrmScoresPush): ExternalCrmResult<CrmScoresPushResult?> {
+        val id = externalChildId.trim().takeIf { it.isNotEmpty() && it.length <= 255 } ?: return ExternalCrmResult.Failure(CrmConnectionTestStatus.INVALID_RESPONSE)
+        if (push.scores.isEmpty() || push.scores.size > MaxPushScores) return ExternalCrmResult.Failure(CrmConnectionTestStatus.INVALID_RESPONSE)
+        val segment = java.net.URLEncoder.encode(id, Charsets.UTF_8).replace("+", "%20")
+        val comment = push.comment?.trim()?.take(2000)?.takeIf { it.isNotEmpty() }
+        val body = json.encodeToString(ExternalCrmScoresPushDto.serializer(), ExternalCrmScoresPushDto(push.lessonId.take(128), push.lessonDate.toString(),
+            push.scores.map { (skill, score) -> ExternalCrmScoreInDto(skill, score, comment) }))
+        return request<CrmScoresPushResult?>(baseUrl, apiKey, "$ChildrenPath/$segment/ablls/scores", notFound = { null }, body = body) { payload ->
+            val dto = json.decodeFromJsonElement(ExternalCrmScoresPushResultDto.serializer(), json.parseToJsonElement(payload) as? JsonObject ?: throw CrmPayloadException)
+            CrmScoresPushResult(dto.assessmentId.take(64), dto.updated)
+        }
+    }
+
+    private suspend fun <T> request(baseUrl: String, apiKey: String, path: String, notFound: (() -> T)? = null, body: String? = null, decode: (String) -> T): ExternalCrmResult<T> {
         if (apiKey.isBlank() || apiKey.length > MaxCredentialLength) return ExternalCrmResult.Failure(CrmConnectionTestStatus.AUTH_FAILED)
         val base = try { policy.validateBaseUrl(baseUrl).uri } catch (error: OutboundUrlException) { return ExternalCrmResult.Failure(error.toConnectionStatus()) }
         val uri = policy.endpoint(base, path)
@@ -93,8 +120,10 @@ class SecureExternalCrmClient(
             val response = try {
                 policy.verifyResolvedHost(uri.host)
                 withContext(Dispatchers.IO) {
-                    client.send(HttpRequest.newBuilder(uri).GET().timeout(requestTimeout)
-                        .header("Accept", "application/json").header("Authorization", "Bearer $apiKey").build(), HttpResponse.BodyHandlers.ofInputStream())
+                    val builder = HttpRequest.newBuilder(uri).timeout(requestTimeout)
+                        .header("Accept", "application/json").header("Authorization", "Bearer $apiKey")
+                    if (body == null) builder.GET() else builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body, Charsets.UTF_8))
+                    client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream())
                 }
             } catch (error: Throwable) {
                 val status = error.toConnectionStatus()
@@ -169,6 +198,7 @@ class SecureExternalCrmClient(
         const val MaxAbllsScores = 5_000
         const val MaxCredentialLength = 4096
         const val MaxAttempts = 2
+        const val MaxPushScores = 200
         val retryableFailures = setOf(CrmConnectionTestStatus.UNREACHABLE, CrmConnectionTestStatus.TIMEOUT)
     }
 }

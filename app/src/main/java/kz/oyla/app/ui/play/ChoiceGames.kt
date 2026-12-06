@@ -182,7 +182,7 @@ fun ChoiceGame(state: ExerciseUiState, interactive: Boolean, specialistView: Boo
                             .clickable(interactionSource = null, indication = null, enabled = interactive && solvedId == null, role = Role.Button) { onChoice(option.id) },
                         ring = when {
                             isSolved && !oddOne -> Play.Sun
-                            specialistView && option.id == exercise.correctOptionId -> Play.Grass
+                            (specialistView && option.id == exercise.correctOptionId) || option.id == state.glowOptionId -> Play.Grass
                             else -> null
                         }
                     ) {
@@ -280,7 +280,7 @@ fun RememberGame(state: ExerciseUiState, interactive: Boolean, specialistView: B
                     radius = 36, lip = Color(0x2EA02850),
                     ring = when {
                         option.id == solvedId -> Play.Grass
-                        specialistView && option.id == exercise.correctOptionId -> Play.Grass
+                        (specialistView && option.id == exercise.correctOptionId) || option.id == state.glowOptionId -> Play.Grass
                         else -> null
                     }
                 ) {

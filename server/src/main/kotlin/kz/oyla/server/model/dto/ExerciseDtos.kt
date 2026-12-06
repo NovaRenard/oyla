@@ -155,8 +155,24 @@ data class AnswerExerciseResponse(
     val exerciseStatus: ExerciseStatus,
     val secondaryValue: String? = null,
     val progressDone: Int = 0,
-    val progressTotal: Int = 0
+    val progressTotal: Int = 0,
+    val attemptId: String? = null,
+    /** The help the specialist gave before this answer. */
+    val helpLevel: kz.oyla.server.model.HelpLevel = kz.oyla.server.model.HelpLevel.SELF
 )
+
+/**
+ * The help level the next answer to the current exercise will carry; with [attemptId], corrects an answer
+ * already given instead.
+ */
+@Serializable
+data class SetHelpRequest(val sessionExerciseId: String, val helpLevel: kz.oyla.server.model.HelpLevel, val attemptId: String? = null)
+
+@Serializable
+data class HelpStateResponse(val sessionExerciseId: String, val helpLevel: kz.oyla.server.model.HelpLevel, val attemptId: String? = null)
+
+@Serializable
+data class PromptRequest(val sessionExerciseId: String, val kind: kz.oyla.server.model.PromptKind)
 
 @Serializable
 data class NextExerciseRequest(val currentSessionExerciseId: String)
@@ -179,7 +195,11 @@ data class ExerciseStateResponse(
     val progressDone: Int = 0,
     val progressTotal: Int = 0,
     /** MEMORY: matched ids; SORT: correctly placed ids; WORD_BUILD: used ids in order; POP: popped ids; SHADOW: placed ids. */
-    val solvedOptionIds: List<String> = emptyList()
+    val solvedOptionIds: List<String> = emptyList(),
+    /** The help the next answer will carry (specialist view). */
+    val helpLevel: kz.oyla.server.model.HelpLevel = kz.oyla.server.model.HelpLevel.SELF,
+    /** Wrong cards already taken away by «Убрать лишнее». */
+    val reducedOptionIds: List<String> = emptyList()
 )
 
 @Serializable

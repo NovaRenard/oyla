@@ -124,6 +124,9 @@ import kz.oyla.server.model.WhiteboardColor
     val ownership: ContentOwnership,
     val exerciseCount: Int,
     /** Exercises in lesson order, so the tablet can show what is inside the lesson. */
-    val exercises: List<DeviceTemplateExerciseDto> = emptyList()
+    val exercises: List<DeviceTemplateExerciseDto> = emptyList(),
+    /** The specialist who saved it on a tablet; only they change or remove it there. Null for web and Oyla lessons. */
+    val authorSpecialistId: String? = null,
+    val updatedAt: String? = null
 )
 @Serializable data class DeviceTemplateExerciseDto(val title: String, val activityType: String, val exerciseId: String? = null, val level: Int? = null)

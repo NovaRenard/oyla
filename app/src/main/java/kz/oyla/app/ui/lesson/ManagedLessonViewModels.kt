@@ -28,6 +28,12 @@ import kz.oyla.app.data.local.LastSpecialistStorage
 
 enum class LessonTab { READY, BUILD }
 
+/** What the right side of the specialist home shows for the chosen child. */
+enum class HubPane { SKILLS, BUILD, PACKS }
+
+/** Packs filter: all, saved by this specialist, saved for this child's name, the centre's, Oyla's. */
+enum class PackFilter { ALL, MINE, CENTER, OYLA }
+
 /** One line of the lesson the specialist builds: an exercise repeated [count] times at [level]. */
 data class BuiltItem(val game: DeviceGame, val count: Int = 1, val level: Int? = game.level)
 
@@ -58,8 +64,44 @@ data class ManagedLessonLaunchState(
     val devicesLoaded: Boolean = false,
     val errorMessage: String? = null,
     val createdLesson: DeviceLessonResponse? = null,
-    val recoveredLesson: DeviceLessonResponse? = null
+    val recoveredLesson: DeviceLessonResponse? = null,
+    val pane: HubPane = HubPane.SKILLS,
+    /** Mini flowers by child id; empty on servers without the skill map. */
+    val flowers: Map<String, kz.oyla.app.data.remote.dto.ChildFlower> = emptyMap(),
+    /** Full skill maps by child id, loaded when a child is picked. */
+    val profiles: Map<String, kz.oyla.app.data.remote.dto.ChildSkillProfile> = emptyMap(),
+    val profileLoading: Boolean = false,
+    /** The petal opened on the skills pane (domain code), and the domains the builder filters games by. */
+    val openDomain: String? = null,
+    val buildDomains: Set<String> = emptySet(),
+    val tabletOnly: Boolean = false,
+    val packFilter: PackFilter = PackFilter.ALL,
+    /** The specialist's own pack being changed in the builder: saving updates it instead of making a new one. */
+    val editingTemplateId: String? = null
 ) {
+    val profile get() = childId?.let(profiles::get)
+    val flower get() = childId?.let(flowers::get)
+    /** Skill id → domain code, from the chosen child's map (the same map for every child). */
+    val skillDomains: Map<String, String> get() = (profile ?: profiles.values.firstOrNull())?.categories
+        ?.flatMap { c -> c.skills.map { it.id to c.code } }?.toMap().orEmpty()
+    /** Games that train a skill of one of [buildDomains]; all games while no domain is chosen. */
+    val visibleGames: List<DeviceGame> get() {
+        if (buildDomains.isEmpty()) return games
+        val domains = skillDomains
+        return games.filter { game -> game.skillIds.any { domains[it] in buildDomains } }
+    }
+    /** Domains the queue's games train, for the coverage strip. */
+    val queueDomains: Set<String> get() { val d = skillDomains; return queue.flatMap { it.game.skillIds.mapNotNull(d::get) }.toSet() }
+    val editingTemplate get() = editingTemplateId?.let { id -> templates.firstOrNull { it.id == id } }
+    fun isMine(template: DeviceLessonTemplate) = template.authorSpecialistId != null && template.authorSpecialistId == specialistId
+    val visibleTemplates: List<DeviceLessonTemplate> get() = templates.filter { t ->
+        when (packFilter) {
+            PackFilter.ALL -> true
+            PackFilter.MINE -> isMine(t)
+            PackFilter.CENTER -> t.ownership == "CENTER" && !isMine(t)
+            PackFilter.OYLA -> t.ownership == "SYSTEM"
+        }
+    }.sortedWith(compareByDescending<DeviceLessonTemplate> { isMine(it) }.thenByDescending { it.ownership == "CENTER" }.thenBy { it.name })
     val specialist get() = specialists.firstOrNull { it.id == specialistId }
     val child get() = children.firstOrNull { it.id == childId }
     val childDevice get() = childDevices.firstOrNull { it.id == childDeviceId }
@@ -99,6 +141,7 @@ class ManagedLessonLaunchViewModel(
             // Optional: older servers answer 404 and the tablet keeps the ready lessons only.
             val games = (gateway.gameCatalog(deviceToken) as? NetworkResult.Success)?.data.orEmpty()
             val last = (gateway.childrenLastLessons(deviceToken) as? NetworkResult.Success)?.data.orEmpty()
+            val flowers = (gateway.childrenFlowers(deviceToken) as? NetworkResult.Success)?.data.orEmpty()
             if (children is NetworkResult.Success && specialists is NetworkResult.Success && templates is NetworkResult.Success) {
                 val lastSpecialist = lastSpecialists.getLastSpecialistId()
                 _uiState.value = _uiState.value.copy(
@@ -107,6 +150,7 @@ class ManagedLessonLaunchViewModel(
                     templates = templates.data,
                     games = games,
                     lastLessons = last.associateBy { it.childId },
+                    flowers = flowers.associateBy { it.childId },
                     tab = if (games.isEmpty()) LessonTab.READY else _uiState.value.tab,
                     specialistId = _uiState.value.specialistId
                         ?: lastSpecialist?.takeIf { id -> specialists.data.any { it.id == id } }
@@ -116,7 +160,7 @@ class ManagedLessonLaunchViewModel(
                     catalogLoading = false
                 )
                 // After the state above is published, so a fast answer is not overwritten by it.
-                _uiState.value.childId?.let(::loadGoalPlan)
+                _uiState.value.childId?.let { loadGoalPlan(it); loadProfile(it) }
             } else _uiState.value = _uiState.value.copy(catalogLoading = false, errorMessage = errorMessage(children, specialists, templates))
         }
     }
@@ -125,7 +169,90 @@ class ManagedLessonLaunchViewModel(
         _uiState.value = _uiState.value.copy(specialistId = id, errorMessage = null)
         viewModelScope.launch { lastSpecialists.saveLastSpecialistId(id) }
     }
-    fun selectChild(id: String) { _uiState.value = _uiState.value.copy(childId = id, errorMessage = null); loadGoalPlan(id) }
+    fun selectChild(id: String) {
+        _uiState.value = _uiState.value.copy(childId = id, errorMessage = null, openDomain = null)
+        loadGoalPlan(id); loadProfile(id)
+    }
+
+    private var profileJob: Job? = null
+
+    /** The child's skill map, fresh each time they are picked (marks change after every lesson). */
+    private fun loadProfile(childId: String) {
+        profileJob?.cancel()
+        _uiState.value = _uiState.value.copy(profileLoading = true)
+        profileJob = viewModelScope.launch {
+            val profile = (gateway.childSkills(deviceToken, childId) as? NetworkResult.Success)?.data
+            _uiState.value = _uiState.value.copy(profileLoading = false,
+                profiles = if (profile == null) _uiState.value.profiles else _uiState.value.profiles + (childId to profile))
+        }
+    }
+
+    /** After a lesson the child's flower and map have changed. */
+    fun refreshSkills() {
+        viewModelScope.launch {
+            (gateway.childrenFlowers(deviceToken) as? NetworkResult.Success)?.data?.let { list ->
+                _uiState.value = _uiState.value.copy(flowers = list.associateBy { it.childId })
+            }
+        }
+        _uiState.value.childId?.let(::loadProfile)
+    }
+
+    fun setPane(pane: HubPane) {
+        _uiState.value = _uiState.value.copy(pane = pane, errorMessage = null, savedMessage = null,
+            tab = if (pane == HubPane.BUILD) LessonTab.BUILD else _uiState.value.tab)
+    }
+    fun openDomain(code: String?) { _uiState.value = _uiState.value.copy(openDomain = code) }
+    fun setTabletOnly(value: Boolean) { _uiState.value = _uiState.value.copy(tabletOnly = value) }
+    fun setPackFilter(filter: PackFilter) { _uiState.value = _uiState.value.copy(packFilter = filter) }
+    fun toggleBuildDomain(code: String) {
+        val current = _uiState.value.buildDomains
+        _uiState.value = _uiState.value.copy(buildDomains = if (code in current) current - code else current + code)
+    }
+    /** «День логики» and the like: the domains at once, and the builder opens. */
+    fun applyPreset(domains: Set<String>) {
+        _uiState.value = _uiState.value.copy(buildDomains = domains, pane = HubPane.BUILD, tab = LessonTab.BUILD, errorMessage = null, savedMessage = null)
+    }
+    /** From the skills pane: build a lesson for the open domain. */
+    fun buildForDomain(code: String) = applyPreset(setOf(code))
+
+    /** «Взять в занятие»: the pack is launched as it is. */
+    fun takePack(id: String) {
+        _uiState.value = _uiState.value.copy(lessonTemplateId = id, tab = LessonTab.READY, editingTemplateId = null, errorMessage = null, savedMessage = null)
+    }
+
+    /** «Изменить» (own pack: saving updates it) or «Копия» (any pack: saving makes a new one). */
+    fun openPackInBuilder(id: String, edit: Boolean) {
+        val state = _uiState.value
+        val template = state.templates.firstOrNull { it.id == id } ?: return
+        val byId = state.games.associateBy { it.id }
+        val items = mutableListOf<BuiltItem>()
+        template.exercises.forEach { exercise ->
+            val game = exercise.exerciseId?.let(byId::get) ?: return@forEach
+            val last = items.lastOrNull()
+            if (last != null && last.game.id == game.id && last.level == (exercise.level ?: game.level)) items[items.lastIndex] = last.copy(count = last.count + 1)
+            else items += BuiltItem(game, 1, exercise.level ?: game.level)
+        }
+        _uiState.value = state.copy(queue = items, queueBase = template.name, queueName = if (edit) template.name else null,
+            editingTemplateId = if (edit && state.isMine(template)) template.id else null,
+            tab = LessonTab.BUILD, pane = HubPane.BUILD, errorMessage = null, savedMessage = null)
+    }
+
+    fun deletePack(id: String) {
+        val state = _uiState.value
+        val specialistId = state.specialistId ?: return
+        if (state.isLoading) return
+        _uiState.value = state.copy(isLoading = true, errorMessage = null)
+        viewModelScope.launch {
+            when (val result = gateway.deleteTemplate(deviceToken, id, specialistId)) {
+                is NetworkResult.Success -> _uiState.value = _uiState.value.copy(isLoading = false,
+                    templates = _uiState.value.templates.filterNot { it.id == id },
+                    lessonTemplateId = _uiState.value.lessonTemplateId?.takeIf { it != id },
+                    editingTemplateId = _uiState.value.editingTemplateId?.takeIf { it != id },
+                    savedMessage = "Набор удалён")
+                else -> _uiState.value = _uiState.value.copy(isLoading = false, errorMessage = errorMessage(result))
+            }
+        }
+    }
 
     private var goalPlanJob: Job? = null
 
@@ -163,7 +290,7 @@ class ManagedLessonLaunchViewModel(
         val target = index + delta
         if (index !in queue.indices || target !in queue.indices) queue else queue.toMutableList().apply { add(target, removeAt(index)) }
     }
-    fun clearQueue() { _uiState.value = _uiState.value.copy(queue = emptyList(), queueBase = null, queueName = null) }
+    fun clearQueue() { _uiState.value = _uiState.value.copy(queue = emptyList(), queueBase = null, queueName = null, editingTemplateId = null) }
 
     private fun editQueue(update: (List<BuiltItem>) -> List<BuiltItem>) {
         _uiState.value = _uiState.value.copy(queue = update(_uiState.value.queue), errorMessage = null, savedMessage = null)
@@ -197,10 +324,14 @@ class ManagedLessonLaunchViewModel(
         if (state.queue.isEmpty() || state.isLoading || name.isBlank()) return
         _uiState.value = state.copy(isLoading = true, errorMessage = null, savedMessage = null)
         viewModelScope.launch {
-            when (val result = gateway.saveTemplate(deviceToken, SaveDeviceTemplateRequest(name.trim(), state.queue.toItems()))) {
+            val request = SaveDeviceTemplateRequest(name.trim(), state.queue.toItems(), state.specialistId)
+            val editing = state.editingTemplateId
+            val result = if (editing != null) gateway.updateTemplate(deviceToken, editing, request) else gateway.saveTemplate(deviceToken, request)
+            when (result) {
                 is NetworkResult.Success -> _uiState.value = _uiState.value.copy(
-                    isLoading = false, templates = _uiState.value.templates + result.data,
-                    savedMessage = "Сохранено: «${result.data.name}» теперь среди готовых занятий"
+                    isLoading = false, templates = _uiState.value.templates.filterNot { it.id == result.data.id } + result.data,
+                    editingTemplateId = result.data.id, queueName = result.data.name,
+                    savedMessage = if (editing != null) "Набор «${result.data.name}» обновлён" else "Сохранено: «${result.data.name}» теперь в ваших наборах"
                 )
                 else -> _uiState.value = _uiState.value.copy(isLoading = false, errorMessage = errorMessage(result))
             }

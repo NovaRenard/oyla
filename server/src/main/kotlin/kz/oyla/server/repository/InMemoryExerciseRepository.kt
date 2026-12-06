@@ -71,6 +71,10 @@ class InMemoryExerciseRepository : ExerciseRepository {
     override suspend fun createAttempt(record: ExerciseAttemptRecord) = synchronized(this) {
         if (attempts.values.any { it.clientEventId == record.clientEventId }) false else { attempts[record.id] = record; true }
     }
+    override suspend fun updateAttemptHelp(attemptId: UUID, sessionExerciseId: UUID, help: kz.oyla.server.model.HelpLevel) = synchronized(this) {
+        val current = attempts[attemptId]?.takeIf { it.sessionExerciseId == sessionExerciseId } ?: return@synchronized false
+        attempts[attemptId] = current.copy(helpLevel = help); true
+    }
 
     private fun fixedExercises(): List<ExerciseRecord> = listOf(
         exercise("sound-r-rocket", "Найди картинку, в названии которой есть звук «Р»", "exercise_sound_r", "rocket",

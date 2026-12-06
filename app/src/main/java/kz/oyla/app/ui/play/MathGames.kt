@@ -326,7 +326,7 @@ fun PartsGame(state: ExerciseUiState, interactive: Boolean, specialistView: Bool
                     radius = 40,
                     ring = when {
                         isSolved -> Play.Sun
-                        specialistView && option.id == exercise.correctOptionId -> Play.Grass
+                        (specialistView && option.id == exercise.correctOptionId) || option.id == state.glowOptionId -> Play.Grass
                         else -> null
                     }
                 ) {

@@ -169,9 +169,9 @@ class ContentService(
     }
 
     suspend fun deviceTemplates(centerId: UUID): List<DeviceLessonTemplateDto> = repository.listTemplates(centerId, LessonTemplateFilter(status = ContentStatus.ACTIVE)).map {
-        val exercises=it.items.sortedBy{item->item.position}.mapNotNull{item->repository.findExerciseAccessible(centerId,item.exerciseId)}
-            .map{exercise->kz.oyla.server.model.dto.DeviceTemplateExerciseDto(exercise.title,exercise.activityType.name,exercise.id.toString(),exercise.gameConfig?.level)}
-        DeviceLessonTemplateDto(it.id.toString(),it.name,it.description,it.ownership,it.items.size,exercises)
+        val exercises=it.items.sortedBy{item->item.position}.mapNotNull{item->repository.findExerciseAccessible(centerId,item.exerciseId)?.let { e -> item to e }}
+            .map{(item,exercise)->kz.oyla.server.model.dto.DeviceTemplateExerciseDto(exercise.title,exercise.activityType.name,exercise.id.toString(),item.level ?: exercise.gameConfig?.level)}
+        DeviceLessonTemplateDto(it.id.toString(),it.name,it.description,it.ownership,it.items.size,exercises,it.authorSpecialistId?.toString(),it.updatedAt.toString())
     }
 
     /** Every active exercise the specialist tablet may put into a lesson it builds itself. */
@@ -199,13 +199,57 @@ class ContentService(
 
     /** «Сохранить для центра» on the specialist tablet: the built lesson becomes a centre template. */
     suspend fun createDeviceTemplate(centerId: UUID, deviceId: UUID, request: kz.oyla.server.model.dto.SaveDeviceTemplateRequest): DeviceLessonTemplateDto {
-        if (request.items.any { it.count !in 1..10 }) throw ApiException.validation("Одно упражнение можно повторить от 1 до 10 раз")
         val now = clock.instant(); val id = UUID.randomUUID()
-        val inputs = request.items.flatMap { item -> List(item.count) { LessonTemplateItemInput(item.exerciseId) } }
-        val record = LessonTemplateRecord(id, centerId, ContentOwnership.CENTER, request.name.required("Название", 160), null, ContentStatus.ACTIVE, now, now, templateItems(centerId, id, inputs))
+        val author = request.specialistId?.takeIf { it.isNotBlank() }?.let { deviceAuthor(centerId, it) }
+        val record = LessonTemplateRecord(id, centerId, ContentOwnership.CENTER, request.name.required("Название", 160), null, ContentStatus.ACTIVE, now, now,
+            deviceTemplateItems(centerId, id, request.items), author)
         repository.insertTemplate(record)
         tenants.recordAudit(AuditLogRecord(UUID.randomUUID(), centerId, AuditActorType.DEVICE, deviceId, "LESSON_TEMPLATE_CREATED", "LESSON_TEMPLATE", id, "{}", null, now))
         return deviceTemplates(centerId).first { it.id == id.toString() }
+    }
+
+    /** «Изменить» on the tablet: only a lesson its specialist saved there; Oyla's and the centre's own stay as they are. */
+    suspend fun updateDeviceTemplate(centerId: UUID, deviceId: UUID, id: UUID, request: kz.oyla.server.model.dto.SaveDeviceTemplateRequest): DeviceLessonTemplateDto {
+        val current = ownDeviceTemplate(centerId, id, request.specialistId)
+        val items = deviceTemplateItems(centerId, id, request.items)
+        val now = clock.instant()
+        if (!repository.updateTemplate(current.copy(name = request.name.required("Название", 160), updatedAt = now))) throw ApiException.notFound("Шаблон занятия не найден")
+        if (!repository.replaceTemplateItems(id, items.map { it.exerciseId }, items.map { it.level })) throw ApiException.notFound("Шаблон занятия не найден")
+        tenants.recordAudit(AuditLogRecord(UUID.randomUUID(), centerId, AuditActorType.DEVICE, deviceId, "LESSON_TEMPLATE_UPDATED", "LESSON_TEMPLATE", id, "{}", null, now))
+        return deviceTemplates(centerId).first { it.id == id.toString() }
+    }
+
+    /** «Удалить» on the tablet archives the lesson: past lessons keep their copy, a methodist can restore it on the web. */
+    suspend fun archiveDeviceTemplate(centerId: UUID, deviceId: UUID, id: UUID, specialistId: String?) {
+        val current = ownDeviceTemplate(centerId, id, specialistId)
+        val now = clock.instant()
+        repository.updateTemplate(current.copy(status = ContentStatus.ARCHIVED, updatedAt = now))
+        tenants.recordAudit(AuditLogRecord(UUID.randomUUID(), centerId, AuditActorType.DEVICE, deviceId, "LESSON_TEMPLATE_ARCHIVED", "LESSON_TEMPLATE", id, "{}", null, now))
+    }
+
+    private suspend fun ownDeviceTemplate(centerId: UUID, id: UUID, specialistId: String?): LessonTemplateRecord {
+        val current = repository.findTemplateAccessible(centerId, id)?.takeIf { it.status == ContentStatus.ACTIVE } ?: throw ApiException.notFound("Шаблон занятия не найден")
+        val author = specialistId?.takeIf { it.isNotBlank() }?.uuidOrNull("Специалист")
+        if (current.ownership != ContentOwnership.CENTER || current.centerId != centerId || current.authorSpecialistId == null || current.authorSpecialistId != author) {
+            throw ApiException.conflict("Это занятие можно только скопировать: менять можно свои занятия")
+        }
+        return current
+    }
+
+    private suspend fun deviceAuthor(centerId: UUID, raw: String): UUID {
+        val id = raw.uuidOrNull("Специалист")
+        tenants.findSpecialist(centerId, id) ?: throw ApiException.specialistNotFound()
+        return id
+    }
+
+    /** Repeats unfold into separate positions; a generated game keeps the level chosen on the tablet. */
+    private suspend fun deviceTemplateItems(centerId: UUID, templateId: UUID, items: List<kz.oyla.server.model.dto.LessonPlanItemInput>): List<LessonTemplateItemRecord> {
+        if (items.isEmpty()) throw ApiException.validation("Добавьте хотя бы одно упражнение")
+        if (items.any { it.count !in 1..10 }) throw ApiException.validation("Одно упражнение можно повторить от 1 до 10 раз")
+        if (items.any { it.level != null && it.level !in 1..3 }) throw ApiException.validation("Уровень — от 1 до 3")
+        val inputs = items.flatMap { item -> List(item.count) { LessonTemplateItemInput(item.exerciseId) } }
+        val levels = items.flatMap { item -> List(item.count) { item.level } }
+        return templateItems(centerId, templateId, inputs).mapIndexed { index, record -> record.copy(level = levels[index]) }
     }
 
     /** Called before managed-session creation; all mutable definitions are copied here. */
@@ -214,7 +258,7 @@ class ContentService(
         if(template.items.isEmpty()) throw ApiException.validation("Шаблон должен содержать хотя бы одно упражнение")
         val exercises=buildList { for (item in template.items.sortedBy{it.position}) {
             val exercise=repository.findExerciseAccessible(centerId,item.exerciseId)?.takeIf { it.status==ContentStatus.ACTIVE } ?: throw ApiException.conflict("Шаблон содержит недоступное упражнение")
-            add(exercise.toSnapshot())
+            add(exercise.toSnapshot(item.level))
         } }
         return LessonTemplateSnapshot(template.id,template.name,template.description,exercises)
     }

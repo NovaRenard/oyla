@@ -31,7 +31,8 @@ interface ContentRepository {
     suspend fun findTemplateAccessible(centerId: UUID, id: UUID): LessonTemplateRecord?
     suspend fun insertTemplate(record: LessonTemplateRecord): LessonTemplateRecord
     suspend fun updateTemplate(record: LessonTemplateRecord): Boolean
-    suspend fun replaceTemplateItems(templateId: UUID, items: List<UUID>): Boolean
+    /** [levels] by position, for generated games; missing entries keep the exercise's own difficulty. */
+    suspend fun replaceTemplateItems(templateId: UUID, items: List<UUID>, levels: List<Int?> = emptyList()): Boolean
 
     suspend fun insertMedia(asset: MediaAssetRecord): MediaAssetRecord
     suspend fun findMedia(id: UUID): MediaAssetRecord?

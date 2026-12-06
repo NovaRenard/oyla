@@ -38,6 +38,14 @@ class ExerciseService(
     private val whiteboards: WhiteboardService? = null,
     private val locks: SessionLockRegistry = SessionLockRegistry()
 ) {
+    /**
+     * The help the next answer to an exercise carries, as the specialist set it (none = on their own). It lasts
+     * until the child answers correctly: a wrong try after a prompt was still made with that prompt.
+     */
+    private val pendingHelp = java.util.concurrent.ConcurrentHashMap<UUID, kz.oyla.server.model.HelpLevel>()
+    /** Wrong cards «Убрать лишнее» has taken away, so the next press takes another one. */
+    private val reducedOptions = java.util.concurrent.ConcurrentHashMap<UUID, Set<String>>()
+
     companion object {
         val defaultPlan = listOf(
             "sound-r-rocket", "sound-r-fish", "sound-l-lamp", "sound-s-dog", "sound-sh-ball"
@@ -160,12 +168,13 @@ class ExerciseService(
             val previous = exercises.findAttempts(record.id)
             val isCorrect = evaluate(record, request.selectedOptionId, secondary, previous)
             val acceptedAt = clock.instant()
+            val help = pendingHelp[record.id] ?: kz.oyla.server.model.HelpLevel.SELF
             val attempt = ExerciseAttemptRecord(
                 id = UUID.randomUUID(), sessionExerciseId = record.id, selectedOptionId = request.selectedOptionId,
                 attemptNumber = previous.size + 1,
                 isCorrect = isCorrect,
                 responseTimeMs = Duration.between(record.startedAt, acceptedAt).toMillis().coerceAtLeast(0),
-                clientEventId = eventId, createdAt = acceptedAt, secondaryValue = secondary
+                clientEventId = eventId, createdAt = acceptedAt, secondaryValue = secondary, helpLevel = help
             )
             if (!exercises.createAttempt(attempt)) {
                 val duplicate = checkNotNull(exercises.findAttemptByClientEventId(eventId))
@@ -176,6 +185,8 @@ class ExerciseService(
             val completed = attempt.isCorrect && progress.done >= progress.total
             val status = if (completed) ExerciseStatus.COMPLETED else ExerciseStatus.RUNNING
             if (completed) exercises.updateSessionExercise(record.copy(status = status, completedAt = acceptedAt))
+            if (attempt.isCorrect) pendingHelp.remove(record.id)
+            if (completed) reducedOptions.remove(record.id)
             responseFor(record, attempts, attempt, status)
         }
     }
@@ -330,7 +341,8 @@ class ExerciseService(
         val progress = progressFor(record, attempts.filter { it.attemptNumber <= attempt.attemptNumber })
         return AnswerExerciseResponse(
             attempt.sessionExerciseId.toString(), attempt.selectedOptionId, labelFor(record, attempt), attempt.isCorrect,
-            attempt.attemptNumber, attempt.responseTimeMs, status, attempt.secondaryValue, progress.done, progress.total
+            attempt.attemptNumber, attempt.responseTimeMs, status, attempt.secondaryValue, progress.done, progress.total,
+            attempt.id.toString(), attempt.helpLevel
         )
     }
 
@@ -479,8 +491,68 @@ class ExerciseService(
             currentPosition = record.position, totalExercises = total, hasPrevious = record.position > 1,
             hasNext = record.position < total, planCompleted = planCompleted,
             whiteboardState = if (record.activityType() == ActivityType.WHITEBOARD) whiteboards?.snapshotFor(record) else null,
-            progressDone = progress.done, progressTotal = progress.total, solvedOptionIds = progress.solvedOptionIds
+            progressDone = progress.done, progressTotal = progress.total, solvedOptionIds = progress.solvedOptionIds,
+            helpLevel = if (authorized.role == DeviceRole.SPECIALIST) pendingHelp[record.id] ?: kz.oyla.server.model.HelpLevel.SELF else kz.oyla.server.model.HelpLevel.SELF,
+            reducedOptionIds = reducedOptions[record.id].orEmpty().toList()
         )
+    }
+
+    /** «Сам / С подсказкой / Рукой» on the specialist tablet, for the next answer or for one already given. */
+    suspend fun setHelp(authorized: AuthorizedSession, request: kz.oyla.server.model.dto.SetHelpRequest): kz.oyla.server.model.dto.HelpStateResponse {
+        requireSpecialist(authorized)
+        val sessionExerciseId = request.sessionExerciseId.toUuid()
+        return locks.withLock(authorized.session.id) {
+            val record = exercises.findSessionExerciseById(sessionExerciseId)?.takeIf { it.sessionId == authorized.session.id }
+                ?: throw ApiException.notFound("Упражнение занятия не найдено")
+            val attemptId = request.attemptId?.takeIf { it.isNotBlank() }?.toUuid()
+            if (attemptId != null) {
+                if (!exercises.updateAttemptHelp(attemptId, record.id, request.helpLevel)) throw ApiException.notFound("Ответ не найден")
+                return@withLock kz.oyla.server.model.dto.HelpStateResponse(record.id.toString(), request.helpLevel, attemptId.toString())
+            }
+            if (!record.isCurrent || record.status == ExerciseStatus.COMPLETED) throw ApiException.conflict("Это задание уже не текущее")
+            if (request.helpLevel == kz.oyla.server.model.HelpLevel.SELF) pendingHelp.remove(record.id) else pendingHelp[record.id] = request.helpLevel
+            kz.oyla.server.model.dto.HelpStateResponse(record.id.toString(), request.helpLevel)
+        }
+    }
+
+    /**
+     * A prompt on the child tablet. GLOW lights up the answer and REDUCE takes one wrong card away (choice games
+     * only); REPEAT says the task again. Any of them marks the next answer as prompted, unless the specialist
+     * already chose hand over hand.
+     */
+    suspend fun prompt(authorized: AuthorizedSession, request: kz.oyla.server.model.dto.PromptRequest): kz.oyla.server.model.dto.PromptEvent {
+        requireSpecialist(authorized)
+        val sessionExerciseId = request.sessionExerciseId.toUuid()
+        return locks.withLock(authorized.session.id) {
+            val record = currentLocked(authorized.session.id).takeIf { it.id == sessionExerciseId }
+                ?: throw ApiException.conflict("Это задание уже не текущее")
+            if (record.status != ExerciseStatus.RUNNING) throw ApiException.conflict("Задание ещё не запущено")
+            val type = record.activityType()
+            val choice = type.isChoiceLike
+            val definition = definitionFor(record)
+            val optionIds = when (request.kind) {
+                kz.oyla.server.model.PromptKind.REPEAT -> emptyList()
+                kz.oyla.server.model.PromptKind.GLOW -> {
+                    if (!choice || definition.correctOptionId.isBlank()) throw ApiException.conflict("В этой игре ответ не подсветить")
+                    listOf(definition.correctOptionId)
+                }
+                kz.oyla.server.model.PromptKind.REDUCE -> {
+                    if (!choice || definition.correctOptionId.isBlank()) throw ApiException.conflict("В этой игре нельзя убрать лишнее")
+                    val removed = reducedOptions[record.id].orEmpty()
+                    val wrong = definition.options.map { it.id }.filter { it != definition.correctOptionId && it !in removed }
+                    // Two cards stay at least, so the child still chooses.
+                    if (wrong.size <= 1) throw ApiException.conflict("Осталось два варианта: убирать больше нечего")
+                    val pick = wrong.random()
+                    reducedOptions[record.id] = removed + pick
+                    listOf(pick)
+                }
+            }
+            val help = pendingHelp.compute(record.id) { _, current ->
+                if (current == kz.oyla.server.model.HelpLevel.HAND) current else kz.oyla.server.model.HelpLevel.PROMPT
+            } ?: kz.oyla.server.model.HelpLevel.PROMPT
+            kz.oyla.server.model.dto.PromptEvent(sessionId = authorized.session.id.toString(), sessionExerciseId = record.id.toString(),
+                kind = request.kind, optionIds = optionIds, helpLevel = help)
+        }
     }
 
     suspend fun specialistExercise(authorized: AuthorizedSession): SpecialistExerciseDto {

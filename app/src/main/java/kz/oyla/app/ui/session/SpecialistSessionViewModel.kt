@@ -42,7 +42,16 @@ data class SpecialistSessionUiState(
     /** The next exercise starts by itself a few seconds after the child finishes. */
     val autoAdvance: Boolean = true,
     /** Seconds left before the automatic move, while it is counting. */
-    val autoCountdown: Int? = null
+    val autoCountdown: Int? = null,
+    /** The new lesson summary with proposed 0–4 marks; null until loaded. */
+    val marks: kz.oyla.app.data.remote.dto.LessonMarksSummary? = null,
+    val marksLoading: Boolean = false,
+    val marksSaving: Boolean = false,
+    val marksError: String? = null,
+    /** After «Отправить»: flower before → after, grown skills and the CRM status. */
+    val marksResult: kz.oyla.app.data.remote.dto.LessonMarksResult? = null,
+    /** A short line after a prompt or help mark («Подсказка отправлена»). */
+    val helpNotice: String? = null
 ) {
     val currentPlanItem get() = plan?.firstOrNull { it.isCurrent }
     /** The first exercise after the current one that has not been done yet. */
@@ -300,6 +309,119 @@ class SpecialistSessionViewModel(
         if (_uiState.value.autoCountdown != null) _uiState.value = _uiState.value.copy(autoCountdown = null)
     }
 
+    /** «Сам / С подсказкой / Рукой» for the next answer of the current exercise. */
+    fun setHelp(level: kz.oyla.app.data.remote.dto.HelpLevel) {
+        val state = _uiState.value
+        val session = state.session ?: return
+        val id = state.exercise.sessionExerciseId ?: return
+        val before = state.exercise.helpLevel
+        setExercise { it.copy(helpLevel = level) }
+        viewModelScope.launch {
+            when (val result = repository.setHelp(session, kz.oyla.app.data.remote.dto.SetHelpRequest(id, level))) {
+                is ExerciseActionResult.Success -> Unit
+                is ExerciseActionResult.Failure -> { setExercise { it.copy(helpLevel = before) }; notice(result.message) }
+            }
+        }
+    }
+
+    /** Corrects the help of an answer already given (tap on its badge in the log). */
+    fun setAnswerHelp(answer: AnswerUiModel, level: kz.oyla.app.data.remote.dto.HelpLevel) {
+        val state = _uiState.value
+        val session = state.session ?: return
+        val id = state.exercise.sessionExerciseId ?: return
+        val attemptId = answer.attemptId ?: return
+        setExercise { ex -> ex.copy(answerLog = ex.answerLog.map { if (it.attemptId == attemptId) it.copy(helpLevel = level) else it }) }
+        viewModelScope.launch {
+            val result = repository.setHelp(session, kz.oyla.app.data.remote.dto.SetHelpRequest(id, level, attemptId))
+            if (result is ExerciseActionResult.Failure) {
+                setExercise { ex -> ex.copy(answerLog = ex.answerLog.map { if (it.attemptId == attemptId) it.copy(helpLevel = answer.helpLevel) else it }) }
+                notice(result.message)
+            }
+        }
+    }
+
+    /** A prompt on the child tablet: light up the answer, say the task again, or take a wrong card away. */
+    fun sendPrompt(kind: kz.oyla.app.data.remote.dto.PromptKind) {
+        val state = _uiState.value
+        val session = state.session ?: return
+        val id = state.exercise.sessionExerciseId ?: return
+        viewModelScope.launch {
+            when (val result = repository.prompt(session, kz.oyla.app.data.remote.dto.PromptRequest(id, kind))) {
+                is ExerciseActionResult.Success -> {
+                    applyPrompt(result.value.sessionExerciseId, result.value.kind, result.value.optionIds, result.value.helpLevel)
+                    notice(when (kind) {
+                        kz.oyla.app.data.remote.dto.PromptKind.GLOW -> "Ответ подсвечен на планшете"
+                        kz.oyla.app.data.remote.dto.PromptKind.REPEAT -> "Задание прозвучит ещё раз"
+                        kz.oyla.app.data.remote.dto.PromptKind.REDUCE -> "Одна лишняя карточка убрана"
+                    })
+                }
+                is ExerciseActionResult.Failure -> notice(result.message)
+            }
+        }
+    }
+
+    private fun applyPrompt(sessionExerciseId: String?, kind: kz.oyla.app.data.remote.dto.PromptKind?, optionIds: List<String>, help: kz.oyla.app.data.remote.dto.HelpLevel?) =
+        setExercise { ex ->
+            if (sessionExerciseId != null && sessionExerciseId != ex.sessionExerciseId) return@setExercise ex
+            ex.copy(
+                helpLevel = help ?: ex.helpLevel,
+                reducedOptionIds = if (kind == kz.oyla.app.data.remote.dto.PromptKind.REDUCE) (ex.reducedOptionIds + optionIds).distinct() else ex.reducedOptionIds
+            )
+        }
+
+    private var noticeJob: Job? = null
+    private fun notice(text: String) {
+        noticeJob?.cancel()
+        _uiState.value = _uiState.value.copy(helpNotice = text)
+        noticeJob = viewModelScope.launch { delay(2_500); _uiState.value = _uiState.value.copy(helpNotice = null) }
+    }
+
+    /** The new summary: what the lesson trained and the proposed 0–4 marks. */
+    fun loadMarks(force: Boolean = false) {
+        val session = _uiState.value.session ?: return
+        if (_uiState.value.marksLoading || (_uiState.value.marks != null && !force)) return
+        _uiState.value = _uiState.value.copy(marksLoading = true, marksError = null)
+        viewModelScope.launch {
+            when (val result = repository.skillSummary(session)) {
+                is ExerciseActionResult.Success -> _uiState.value = _uiState.value.copy(marks = result.value, marksLoading = false)
+                is ExerciseActionResult.Failure -> _uiState.value = _uiState.value.copy(marksLoading = false, marksError = result.message)
+            }
+        }
+    }
+
+    /**
+     * Saves the marks (and sends them to the CRM when [sendToCrm]), then completes the session. The result stays in
+     * the state for the «Отправлено» screen even though the session itself is cleared.
+     */
+    fun saveMarks(marks: List<kz.oyla.app.data.remote.dto.LessonMarkInput>, comment: String?, sendToCrm: Boolean) {
+        val session = _uiState.value.session ?: return
+        if (_uiState.value.marksSaving) return
+        _uiState.value = _uiState.value.copy(marksSaving = true, marksError = null)
+        viewModelScope.launch {
+            when (val result = repository.saveSkillMarks(session, kz.oyla.app.data.remote.dto.SaveLessonMarksRequest(marks, comment?.takeIf { it.isNotBlank() }, sendToCrm))) {
+                is ExerciseActionResult.Success -> {
+                    val saved = result.value
+                    val child = _uiState.value.marks
+                    // The result is kept first and the socket closed, so the «session completed» echo cannot send
+                    // the screen home before «Отправлено» shows.
+                    socketJob?.cancel()
+                    _uiState.value = _uiState.value.copy(marksResult = saved)
+                    when (val done = repository.completeActiveSession()) {
+                        is SessionActionResult.Success -> {
+                            socketJob?.cancel(); timerJob?.cancel(); cancelAutoAdvance()
+                            _uiState.value = SpecialistSessionUiState(marks = child, marksResult = saved)
+                        }
+                        is SessionActionResult.Failure -> _uiState.value = _uiState.value.copy(marksSaving = false, marksResult = saved, marksError = done.error.message)
+                    }
+                }
+                is ExerciseActionResult.Failure -> _uiState.value = _uiState.value.copy(marksSaving = false, marksError = result.message)
+            }
+        }
+    }
+
+    /** Leaves the «Отправлено» screen. */
+    fun clearMarksResult() { _uiState.value = SpecialistSessionUiState() }
+
     fun completeWhiteboardExercise() = command("Не удалось завершить доску") { session, state ->
         val id = state.exercise.sessionExerciseId ?: return@command null
         repository.completeWhiteboardExercise(session, id).also { if (it is ExerciseActionResult.Success) applyStateSnapshot(it.value) }
@@ -424,9 +546,11 @@ class SpecialistSessionViewModel(
                 if (_uiState.value.exercise.exerciseStatus == ExerciseUiStatus.COMPLETED) scheduleAutoAdvance()
             }
             "WHITEBOARD_STROKE_STARTED", "WHITEBOARD_STROKE_POINTS", "WHITEBOARD_STROKE_COMPLETED", "WHITEBOARD_CLEARED", "WHITEBOARD_UNDONE", "WHITEBOARD_CHILD_PERMISSION_CHANGED" -> applyWhiteboardEvent(event)
+            "PROMPT" -> applyPrompt(event.sessionExerciseId, event.kind, event.optionIds, event.helpLevel)
             "EXERCISE_PLAN_COMPLETED" -> { cancelAutoAdvance(); setExercise { it.copy(planCompleted = true) }; refreshPlan() }
             "SESSION_CANCELLED", "SESSION_COMPLETED" -> {
                 socketJob?.cancel(); timerJob?.cancel()
+                if (_uiState.value.marksSaving || _uiState.value.marksResult != null) return
                 _uiState.value = _uiState.value.copy(errorMessage = "Занятие завершено", sessionEndedId = event.sessionId)
                 viewModelScope.launch { repository.clearActiveSession() }
             }
@@ -456,7 +580,8 @@ class SpecialistSessionViewModel(
         val answer = event.latestAnswer?.toUi() ?: if (event.selectedOptionId != null && event.isCorrect != null) {
             AnswerUiModel(event.selectedOptionId, event.selectedOptionLabel.orEmpty(), event.isCorrect,
                 event.attemptNumber ?: base.attemptCount + 1, event.responseTimeMs ?: 0,
-                event.secondaryValue, event.progressDone ?: 0, event.progressTotal ?: 0)
+                event.secondaryValue, event.progressDone ?: 0, event.progressTotal ?: 0,
+                event.attemptId, event.helpLevel ?: kz.oyla.app.data.remote.dto.HelpLevel.SELF)
         } else base.latestAnswer
         setExercise {
             base.copy(
@@ -478,7 +603,10 @@ class SpecialistSessionViewModel(
                         base.exercise?.activityType in MULTI_STEP_TYPES -> (base.solvedOptionIds + event.selectedOptionId).distinct()
                     else -> base.solvedOptionIds
                 },
-                answerLog = if (event.type == "ANSWER_RECEIVED" && answer != null) base.answerLog.withAnswer(answer) else base.answerLog
+                answerLog = if (event.type == "ANSWER_RECEIVED" && answer != null) base.answerLog.withAnswer(answer) else base.answerLog,
+                // The server forgets the help after a right answer; a wrong one keeps it for the next try.
+                helpLevel = if (event.type == "ANSWER_RECEIVED" && event.isCorrect == true) kz.oyla.app.data.remote.dto.HelpLevel.SELF else base.helpLevel,
+                reducedOptionIds = event.reducedOptionIds ?: base.reducedOptionIds
             )
         }
         event.startedAt?.let(::startElapsedTicker)
