@@ -219,24 +219,19 @@ class GameGeneratorTest {
     }
 
     @Test fun `PHONETICS colours letters by the classification rule`() {
-        assertEquals(listOf("S", "V", "H"), "КИТ".indices.map { GameGenerator.phoneticClass("КИТ", it, 2) })
-        assertEquals(listOf("C", "V", "C"), "КИТ".indices.map { GameGenerator.phoneticClass("КИТ", it, 1) })
-        assertEquals(listOf("S", "V", "S"), "МЯЧ".indices.map { GameGenerator.phoneticClass("МЯЧ", it, 2) })
-        fun classes(word: String, level: Int = 2) = word.indices.map { GameGenerator.phoneticClass(word, it, level) }
-        assertEquals(listOf("H", "V", "H", "V"), classes("ШИНА")) // Ш is always hard, even before И
-        assertEquals(listOf("H", "V", "H", "H"), classes("ЦИРК", 3))
-        assertEquals(listOf("H", "V", "S", "V"), "ЖИЛЕ".indices.map { GameGenerator.phoneticClass("ЖИЛЕ", it, 2) })
-        assertEquals(listOf("S", "V", "S"), "ЩУЙ".indices.map { GameGenerator.phoneticClass("ЩУЙ", it, 2) })
-        assertEquals(listOf("H", "V", "H", "V", "H"), "БАНАН".indices.map { GameGenerator.phoneticClass("БАНАН", it, 2) })
-        assertEquals(listOf("S", "V", "H", "V", "H"), classes("ЛИМОН")) // М before О is hard
+        fun classes(word: String) = word.indices.map { GameGenerator.phoneticClass(word, it) }
+        assertEquals(listOf("C", "V", "C"), classes("КИТ"))
+        assertEquals(listOf("C", "V", "C"), classes("МЯЧ"))
+        assertEquals(listOf("C", "V", "C", "V", "C"), classes("ЛИМОН"))
+        assertEquals(listOf("C", "V", "C", "C"), classes("ЦИРК"))
 
         forAll(ActivityType.PHONETICS) { level, g ->
             val word = checkNotNull(g.gameConfig.word)
             assertTrue(word.length in listOf(3..4, 4..5, 5..7)[level - 1]); assertFalse(word.contains('Ь') || word.contains('Ъ'))
-            assertEquals(if (level == 1) listOf("V", "C") else listOf("V", "H", "S"), g.gameConfig.groupLabels)
+            assertEquals(listOf("V", "C"), g.gameConfig.groupLabels)
             assertEquals(word, g.options.joinToString("") { it.label!! })
             g.options.forEachIndexed { index, option ->
-                assertEquals(GameGenerator.phoneticClass(word, index, level), option.groupKey); assertTrue(option.groupKey in g.gameConfig.groupLabels)
+                assertEquals(GameGenerator.phoneticClass(word, index), option.groupKey); assertTrue(option.groupKey in g.gameConfig.groupLabels)
             }
         }
         val mouse = runCatching { GameGenerator.generate(ActivityType.PHONETICS, GameExerciseConfig(generate = true, level = 2, word = "мышь"), Random(1)) }.exceptionOrNull()

@@ -28,8 +28,6 @@ object GameGenerator {
     const val ShapeCategory = "shape"
     const val Vowel = "V"
     const val Consonant = "C"
-    const val Hard = "H"
-    const val Soft = "S"
     const val Container = "basket"
     const val Bottle = "bottle"
     const val CandyKey = "exercise_candy"
@@ -116,19 +114,11 @@ object GameGenerator {
     }
 
     /**
-     * Phonetic colour of letter [index] in [word] (upper case): vowels АОУЫЭЕЁИЮЯ are "V"; at level 1 every
-     * consonant is "C"; otherwise Ж Ш Ц are always hard "H", Ч Щ Й always soft "S", and the rest are soft
-     * when followed by Е Ё И Ю Я Ь.
+     * Phonetic colour of letter [index] in [word] (upper case): vowels АОУЫЭЕЁИЮЯ are "V" (red), every
+     * consonant is "C" (blue). Hard/soft is deliberately not taught here: two colours at every level.
      */
-    fun phoneticClass(word: String, index: Int, level: Int): String {
-        val letter = word[index].uppercaseChar()
-        if (letter in Vowels) return Vowel
-        if (level <= 1) return Consonant
-        if (letter in AlwaysHard) return Hard
-        if (letter in AlwaysSoft) return Soft
-        val next = word.getOrNull(index + 1)?.uppercaseChar()
-        return if (next != null && next in Softeners) Soft else Hard
-    }
+    fun phoneticClass(word: String, index: Int): String =
+        if (word[index].uppercaseChar() in Vowels) Vowel else Consonant
 
     /** Words the PHONETICS game may use: Cyrillic letters only and no Ь/Ъ. */
     fun isPhoneticWord(word: String): Boolean = word.isNotEmpty() && word.all { it in Alphabet } && word.none { it == 'Ь' || it == 'Ъ' }
@@ -155,9 +145,6 @@ object GameGenerator {
 
     internal const val Alphabet = "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"
     private const val Vowels = "АОУЫЭЕЁИЮЯ"
-    private const val AlwaysHard = "ЖШЦ"
-    private const val AlwaysSoft = "ЧЩЙ"
-    private const val Softeners = "ЕЁИЮЯЬ"
     /** Distractor letters: common letters a child can tell apart. */
     private const val DistractorLetters = "АБВГДЕЖЗИКЛМНОПРСТУФХЧШЭЮЯ"
     private val PopSounds = listOf("Р", "Л", "С", "Ш", "М", "К")
@@ -422,9 +409,8 @@ object GameGenerator {
         fun phonetics(): GeneratedExercise {
             val (word, key) = chosenWord(when (level) { 1 -> 3..4; 2 -> 4..5; else -> 5..7 }) { isPhoneticWord(it.upperWord) }
             if (!isPhoneticWord(word)) throw GenerationException("Для раскраски звуков нужно слово без Ь и Ъ")
-            val palette = if (level == 1) listOf(Vowel, Consonant) else listOf(Vowel, Hard, Soft)
-            val drafts = word.indices.map { index -> Draft(label = word[index].toString(), groupKey = phoneticClass(word, index, level)) }
-            return finish(drafts, config.copy(word = word, imageAssetKey = key, groupLabels = palette))
+            val drafts = word.indices.map { index -> Draft(label = word[index].toString(), groupKey = phoneticClass(word, index)) }
+            return finish(drafts, config.copy(word = word, imageAssetKey = key, groupLabels = listOf(Vowel, Consonant)))
         }
 
         /** TYPE_WORD/PHONETICS word: the content's word, else its pool picture, else a pool word of [lengths]. */

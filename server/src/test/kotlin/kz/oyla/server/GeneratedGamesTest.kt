@@ -151,17 +151,17 @@ class GeneratedGamesTest {
         val exercise = fixture.create(ActivityType.PHONETICS, GameExerciseConfigDto(generate = true, level = 2, word = "Кит"))
         fixture.loadCreated(exercise.id); fixture.startCurrent()
         val letters = fixture.snapshot().options.sortedBy { it.position }
-        assertEquals(listOf("К", "И", "Т"), letters.map { it.label }); assertEquals(listOf("S", "V", "H"), letters.map { it.groupKey })
-        assertEquals(listOf("V", "H", "S"), fixture.state(DeviceRole.CHILD).exercise?.gameConfig?.groupLabels)
-        val wrong = fixture.answer(letters[0].id, "H")
-        assertFalse(wrong.isCorrect); assertEquals("К → синий", wrong.selectedOptionLabel); assertEquals("H", wrong.secondaryValue); assertEquals(3, wrong.progressTotal)
-        assertApiError(400) { fixture.answer(letters[0].id, "C") }
+        assertEquals(listOf("К", "И", "Т"), letters.map { it.label }); assertEquals(listOf("C", "V", "C"), letters.map { it.groupKey })
+        assertEquals(listOf("V", "C"), fixture.state(DeviceRole.CHILD).exercise?.gameConfig?.groupLabels)
+        val wrong = fixture.answer(letters[0].id, "V")
+        assertFalse(wrong.isCorrect); assertEquals("К → красный", wrong.selectedOptionLabel); assertEquals("V", wrong.secondaryValue); assertEquals(3, wrong.progressTotal)
+        assertApiError(400) { fixture.answer(letters[0].id, "S") } // green is gone
         assertApiError(400) { fixture.answer(letters[0].id, null) }
-        val right = fixture.answer(letters[0].id, "S")
-        assertTrue(right.isCorrect); assertEquals("К → зелёный", right.selectedOptionLabel); assertEquals(1, right.progressDone)
-        assertApiError(409) { fixture.answer(letters[0].id, "S") }
+        val right = fixture.answer(letters[0].id, "C")
+        assertTrue(right.isCorrect); assertEquals("К → синий", right.selectedOptionLabel); assertEquals(1, right.progressDone)
+        assertApiError(409) { fixture.answer(letters[0].id, "C") }
         fixture.answer(letters[1].id, "V")
-        val done = fixture.answer(letters[2].id, "H")
+        val done = fixture.answer(letters[2].id, "C")
         assertEquals(ExerciseStatus.COMPLETED, done.exerciseStatus); assertEquals("Т → синий", done.selectedOptionLabel)
     }
 
