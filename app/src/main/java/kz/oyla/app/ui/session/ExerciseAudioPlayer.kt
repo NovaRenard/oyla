@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import java.security.MessageDigest
 import java.util.Locale
 import android.net.Uri
 
@@ -16,15 +17,8 @@ class ExerciseAudioPlayer(private val context: Context) {
     private var ttsReady = false
 
     fun play(assetKey: String?, audioUrl: String?, deviceToken: String?, fallbackText: String) {
-        val resourceId = assetKey?.let { context.resources.getIdentifier(it, "raw", context.packageName) } ?: 0
-        if (resourceId != 0) {
-            mediaPlayer?.release()
-            mediaPlayer = MediaPlayer.create(context, resourceId)?.also { player ->
-                player.setOnCompletionListener { it.release(); if (mediaPlayer === it) mediaPlayer = null }
-                player.start()
-            }
-            return
-        }
+        val resourceId = assetKey?.let { rawId(it) }?.takeIf { it != 0 } ?: rawId(voiceKey(fallbackText))
+        if (resourceId != 0) { playRaw(resourceId); return }
         if (!audioUrl.isNullOrBlank()) {
             runCatching {
                 mediaPlayer?.release()
@@ -46,10 +40,39 @@ class ExerciseAudioPlayer(private val context: Context) {
         if (ttsReady) player.speak(fallbackText, TextToSpeech.QUEUE_FLUSH, null, "exercise-instruction")
     }
 
+    /** Plays a recorded Oylik phrase (for example «Молодец!»); stays silent when there is no recording. */
+    fun playPhrase(text: String) {
+        val resourceId = rawId(voiceKey(text))
+        if (resourceId != 0) playRaw(resourceId)
+    }
+
+    private fun rawId(name: String): Int = context.resources.getIdentifier(name, "raw", context.packageName)
+
+    private fun playRaw(resourceId: Int) {
+        tts?.stop()
+        mediaPlayer?.release()
+        mediaPlayer = MediaPlayer.create(context, resourceId)?.also { player ->
+            player.setOnCompletionListener { it.release(); if (mediaPlayer === it) mediaPlayer = null }
+            player.start()
+        }
+    }
+
     fun release() {
         mediaPlayer?.release(); mediaPlayer = null
         tts?.stop(); tts?.shutdown(); tts = null
     }
+}
+
+/**
+ * Name of the bundled recording (res/raw) for a phrase: «voice_» plus the first 10 hex digits
+ * of SHA-1 over the phrase lower-cased, ё→е, punctuation dropped. The recordings were cut and
+ * named by the same rule, so an exercise whose instruction text matches gets the real voice.
+ */
+internal fun voiceKey(text: String): String {
+    val normalized = text.lowercase(Locale.ROOT).replace('ё', 'е')
+        .replace(Regex("[^0-9a-zа-я]+"), " ").trim()
+    val digest = MessageDigest.getInstance("SHA-1").digest(normalized.toByteArray(Charsets.UTF_8))
+    return "voice_" + digest.joinToString("") { "%02x".format(it) }.take(10)
 }
 
 @Composable

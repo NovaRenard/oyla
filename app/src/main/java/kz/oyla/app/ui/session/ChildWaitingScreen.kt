@@ -35,6 +35,8 @@ fun ChildWaitingScreen(
         }
     }
     BackHandler(enabled = true) { }
+    val audio = rememberExerciseAudioPlayer()
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(700); audio.playPhrase("Привет!") }
     ChildWelcomeScene(
         childName = state.session?.childName,
         connected = state.socketState == SocketConnectionState.CONNECTED,

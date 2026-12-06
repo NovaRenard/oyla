@@ -57,6 +57,23 @@ fun ChildExerciseScreen(
             exerciseState.exercise?.let { audio.play(it.audioAssetKey, it.audioUrl, viewModel.mediaToken, it.instructionText) }
         }
     }
+    // Oylik's voice: a wrong answer gets «Попробуй ещё раз», a finished task «Молодец!» together
+    // with the celebration. Answers already on screen when the lesson is restored stay silent.
+    var heardAnswer by remember { mutableStateOf(exerciseState.latestAnswer) }
+    LaunchedEffect(exerciseState.latestAnswer) {
+        val answer = exerciseState.latestAnswer
+        if (answer != null && answer != heardAnswer && !answer.isCorrect) audio.playPhrase("Попробуй ещё раз")
+        heardAnswer = answer
+    }
+    var praisedExercise by remember { mutableStateOf(exerciseState.sessionExerciseId.takeIf { exerciseState.exerciseStatus == ExerciseUiStatus.COMPLETED }) }
+    LaunchedEffect(exerciseState.sessionExerciseId, exerciseState.exerciseStatus) {
+        val id = exerciseState.sessionExerciseId
+        if (id != null && id != praisedExercise && exerciseState.exerciseStatus == ExerciseUiStatus.COMPLETED) {
+            praisedExercise = id
+            kotlinx.coroutines.delay(800)
+            audio.playPhrase("Молодец!")
+        }
+    }
     BackHandler(enabled = true) { }
     val openAdult = { showAdultMenu = true }
     // Each new task first shows the island path for a moment (the specialist starts tasks
