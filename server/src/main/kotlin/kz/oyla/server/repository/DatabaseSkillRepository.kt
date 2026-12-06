@@ -7,25 +7,38 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kz.oyla.server.model.SkillAssessmentRecord
-import kz.oyla.server.model.SkillCategory
+import kz.oyla.server.model.SkillAssessmentSource
+import kz.oyla.server.model.SkillDomainRecord
 import kz.oyla.server.model.SkillGoalRecord
 import kz.oyla.server.model.SkillGoalStatus
-import kz.oyla.server.model.SkillLevel
 import kz.oyla.server.model.SkillPracticeRecord
 import kz.oyla.server.model.SkillRecord
+import kz.oyla.server.model.SkillTablet
 import org.jetbrains.exposed.sql.statements.jdbc.JdbcConnectionImpl
 import org.jetbrains.exposed.sql.transactions.TransactionManager
 import org.jetbrains.exposed.sql.transactions.transaction
 
 class DatabaseSkillRepository : SkillRepository {
+    override suspend fun listDomains(): List<SkillDomainRecord> = database {
+        connection.prepareStatement("SELECT code, letter, name, sort_order FROM skill_categories WHERE active ORDER BY sort_order").use { statement ->
+            statement.executeQuery().use { result ->
+                buildList { while (result.next()) add(SkillDomainRecord(result.getString("code"), result.getString("letter"), result.getString("name"), result.getInt("sort_order"))) }
+            }
+        }
+    }
+
     override suspend fun listSkills(): List<SkillRecord> = database {
         connection.prepareStatement(
-            """SELECT s.* FROM skills s JOIN skill_categories c ON c.code = s.category_code ORDER BY c.sort_order, s.sort_order"""
+            """SELECT s.* FROM skills s JOIN skill_categories c ON c.code = s.category_code
+               WHERE s.active AND c.active ORDER BY c.sort_order, s.sort_order"""
         ).use { statement ->
             statement.executeQuery().use { result ->
                 buildList {
-                    while (result.next()) add(SkillRecord(result.getObject("id", UUID::class.java), SkillCategory.valueOf(result.getString("category_code")),
-                        result.getString("code"), result.getString("title"), result.getInt("sort_order")))
+                    while (result.next()) add(SkillRecord(
+                        result.getObject("id", UUID::class.java), result.getString("category_code"), result.getString("code"), result.getString("title"),
+                        result.getInt("sort_order"), result.getInt("external_id"), result.getString("subdomain").orEmpty(), result.getInt("subdomain_order"),
+                        result.getInt("max_score"), SkillTablet.valueOf(result.getString("tablet"))
+                    ))
                 }
             }
         }
@@ -37,7 +50,7 @@ class DatabaseSkillRepository : SkillRepository {
             connection.prepareStatement(
                 """SELECT es.exercise_id, es.skill_id FROM content_exercise_skills es JOIN skills s ON s.id = es.skill_id
                    JOIN skill_categories c ON c.code = s.category_code
-                   WHERE es.exercise_id = ANY(?) ORDER BY c.sort_order, s.sort_order"""
+                   WHERE es.exercise_id = ANY(?) AND s.active AND c.active ORDER BY c.sort_order, s.sort_order"""
             ).use { statement ->
                 statement.setArray(1, connection.createArrayOf("uuid", exerciseIds.toTypedArray()))
                 statement.executeQuery().use { result ->
@@ -68,20 +81,21 @@ class DatabaseSkillRepository : SkillRepository {
                     while (result.next()) add(SkillAssessmentRecord(
                         result.getObject("id", UUID::class.java), result.getObject("center_id", UUID::class.java), result.getObject("child_id", UUID::class.java),
                         result.getObject("assessed_on", java.time.LocalDate::class.java), result.getObject("specialist_id", UUID::class.java),
-                        result.getObject("created_by_user_id", UUID::class.java), result.getString("note"), result.getTimestamp("created_at").toInstant(), emptyMap()
+                        result.getObject("created_by_user_id", UUID::class.java), result.getString("note"), result.getTimestamp("created_at").toInstant(), emptyMap(),
+                        SkillAssessmentSource.valueOf(result.getString("source")), result.getString("external_ref")
                     ))
                 }
             }
         }
         if (headers.isEmpty()) return@database headers
         val scores = connection.prepareStatement(
-            """SELECT sc.assessment_id, sc.skill_id, sc.level FROM child_skill_scores sc
+            """SELECT sc.assessment_id, sc.skill_id, sc.score FROM child_skill_scores sc
                JOIN child_skill_assessments a ON a.id = sc.assessment_id WHERE a.center_id = ? AND a.child_id = ?"""
         ).use { statement ->
             statement.setObject(1, centerId); statement.setObject(2, childId)
             statement.executeQuery().use { result ->
-                val byAssessment = hashMapOf<UUID, MutableMap<UUID, SkillLevel>>()
-                while (result.next()) byAssessment.getOrPut(result.getObject("assessment_id", UUID::class.java)) { linkedMapOf() }[result.getObject("skill_id", UUID::class.java)] = SkillLevel.of(result.getInt("level"))
+                val byAssessment = hashMapOf<UUID, MutableMap<UUID, Int>>()
+                while (result.next()) byAssessment.getOrPut(result.getObject("assessment_id", UUID::class.java)) { linkedMapOf() }[result.getObject("skill_id", UUID::class.java)] = result.getInt("score")
                 byAssessment
             }
         }
@@ -90,15 +104,16 @@ class DatabaseSkillRepository : SkillRepository {
 
     override suspend fun insertAssessment(record: SkillAssessmentRecord) = database {
         connection.prepareStatement(
-            """INSERT INTO child_skill_assessments (id, center_id, child_id, assessed_on, specialist_id, created_by_user_id, note, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)"""
+            """INSERT INTO child_skill_assessments (id, center_id, child_id, assessed_on, specialist_id, created_by_user_id, note, created_at, source, external_ref)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
         ).use { statement ->
             statement.setObject(1, record.id); statement.setObject(2, record.centerId); statement.setObject(3, record.childId); statement.setObject(4, record.assessedOn)
             statement.setObject(5, record.specialistId); statement.setObject(6, record.createdByUserId); statement.setString(7, record.note); statement.setInstant(8, record.createdAt)
+            statement.setString(9, record.source.name); statement.setString(10, record.externalRef)
             statement.executeUpdate()
         }
-        connection.prepareStatement("INSERT INTO child_skill_scores (assessment_id, skill_id, level) VALUES (?, ?, ?)").use { statement ->
-            record.scores.forEach { (skillId, level) -> statement.setObject(1, record.id); statement.setObject(2, skillId); statement.setShort(3, level.value.toShort()); statement.addBatch() }
+        connection.prepareStatement("INSERT INTO child_skill_scores (assessment_id, skill_id, score) VALUES (?, ?, ?)").use { statement ->
+            record.scores.forEach { (skillId, score) -> statement.setObject(1, record.id); statement.setObject(2, skillId); statement.setShort(3, score.toShort()); statement.addBatch() }
             statement.executeBatch()
         }
         Unit

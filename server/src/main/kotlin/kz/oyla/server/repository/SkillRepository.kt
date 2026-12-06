@@ -3,11 +3,15 @@ package kz.oyla.server.repository
 import java.time.Instant
 import java.util.UUID
 import kz.oyla.server.model.SkillAssessmentRecord
+import kz.oyla.server.model.SkillDomainRecord
 import kz.oyla.server.model.SkillGoalRecord
 import kz.oyla.server.model.SkillPracticeRecord
 import kz.oyla.server.model.SkillRecord
 
 interface SkillRepository {
+    /** Active domains of the skill map, in display order. */
+    suspend fun listDomains(): List<SkillDomainRecord>
+    /** Active skills, by domain and then by their order in it. */
     suspend fun listSkills(): List<SkillRecord>
 
     /** Skills each exercise trains, for the given exercises only. */

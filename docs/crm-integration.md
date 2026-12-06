@@ -38,6 +38,69 @@ The health payload only needs to be a JSON object; Oyla does not assume center I
 
 `ACTIVE` maps to Oyla `ACTIVE`; `ARCHIVED` and `INACTIVE` map explicitly to Oyla `ARCHIVED`. Any unknown status, duplicate external ID, malformed date/timestamp, non-array children response, or invalid child rejects the entire fetched response before database mutation. There is no pagination contract yet, so Oyla does not invent one. A future paginated client must preserve the same complete-validation-before-write boundary.
 
+`lastName` may be an empty string when the CRM has no surname; Oyla stores it as no surname.
+
+### ABLLS skill map (contract v1, December 2026)
+
+The centre's ABLLS skill map lives in the CRM. Oyla seeds the same map as its system catalogue (migration `V20`) and keys every skill by the CRM skill number (`external_id`, an integer). Scores use the CRM scale **0–4** (0 — cannot do it, 4 — fully masters it); a skill's `maxScore` caps it.
+
+All paths below are under the same base URL, with the same bearer key. A child path segment `{id}` is the CRM child id returned by `/children`. Every child endpoint answers `404` for a child that is unknown, not exported to Oyla, or has ABLLS switched off.
+
+```http
+GET  /api/integrations/oyla/v1/ablls/catalog
+GET  /api/integrations/oyla/v1/children/{id}/ablls
+POST /api/integrations/oyla/v1/children/{id}/ablls/scores
+```
+
+`GET /ablls/catalog` returns the active map in display order:
+
+```json
+{
+  "domains": [
+    {
+      "code": "1",
+      "name": "Самообслуживание",
+      "order": 1,
+      "subdomains": [
+        {
+          "name": "Раздевание",
+          "order": 1,
+          "skills": [ { "id": 1, "name": "Снимает шапку", "maxScore": 4, "order": 1 } ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+`GET /children/{id}/ablls` returns the child's current state. For every skill the score comes from the current draft assessment if the draft scored it, otherwise from the newest completed assessment. Unscored skills are omitted.
+
+```json
+{
+  "childId": "crm-child-uuid",
+  "completedAssessment": { "id": "uuid", "date": "2026-11-01" },
+  "draftAssessment": { "id": "uuid", "date": "2026-12-01", "updatedAt": "2026-12-05T10:00:00Z" },
+  "scores": [
+    { "skillId": 508, "score": 3, "source": "crm", "scoredAt": "2026-11-01T09:00:00Z" },
+    { "skillId": 553, "score": 2, "source": "oyla", "scoredAt": "2026-12-05T10:00:00Z" }
+  ]
+}
+```
+
+`completedAssessment` and `draftAssessment` are `null` when absent. `source` is `oyla` for a score Oyla wrote, otherwise `crm`.
+
+`POST /children/{id}/ablls/scores` writes scores Oyla measured in a lesson into the child's **current draft** assessment, creating it the way the CRM does (a copy of the newest completed assessment) when there is none. It never changes a completed or archived assessment; the methodist completes the draft in the CRM as before, and only completed assessments reach the parent report.
+
+```json
+{
+  "lessonId": "oyla-lesson-uuid",
+  "lessonDate": "2026-12-12",
+  "scores": [ { "skillId": 508, "score": 3, "comment": "Ойла, занятие 12.12: 8 из 10 сам" } ]
+}
+```
+
+The response is `{ "assessmentId": "uuid", "updated": 1 }`. The request is idempotent by `lessonId`: repeating it answers the first result without writing again. An unknown or inactive skill, a score outside `0..maxScore`, more than 200 scores or an empty list is a `422` and nothing is written. Each written score is marked `source = oyla` with the time it was written and the comment, so the CRM assessment editor can show which scores came from Oyla.
+
 ## Outbound security
 
 The integration client accepts only HTTPS in production. It rejects non-HTTP schemes, userinfo, fragments, queries, malformed/oversized URLs, localhost, loopback, link-local, private/internal, multicast, and reserved addresses. DNS is resolved and checked when a URL is saved and again before every outbound attempt. Redirects are disabled entirely, preventing a public CRM from redirecting a request into an internal network. Timeouts, a 1 MiB response limit, JSON content-type enforcement, and at most two GET retries bound outbound work. A non-production `INTEGRATION_ALLOW_UNSAFE_LOCALHOST=true` override exists solely for local mock tests; it is rejected in production.
@@ -54,6 +117,7 @@ Only `OWNER` and `ADMIN` may configure, test, import, synchronize, or disconnect
 - `GET /api/v1/integrations/crm/children` is a live preview only. It does not persist CRM records and annotates every child as `NOT_IMPORTED`, `IMPORTED`, `UPDATE_AVAILABLE`, or `ARCHIVED_EXTERNAL`.
 - `POST /api/v1/integrations/crm/import-children` accepts only selected `externalIds`; Oyla fetches CRM again and imports the current server-provided records atomically. Repeating an import uses the link and cannot create a duplicate child.
 - `POST /api/v1/integrations/crm/sync` fetches CRM and affects linked children only. Newly discovered CRM children are never auto-imported.
+- `POST /api/v1/children/{childId}/skills/sync-crm` (any centre member) copies a CRM-linked child's current ABLLS scores into Oyla as one assessment with `source = CRM`, dated when the CRM last changed them, so a newer specialist assessment in Oyla still wins per skill. It replaces the previous CRM copy, answers `UNCHANGED` when the CRM state is the same, and skips (counts) skills Oyla does not know. A child not linked to an active CRM connection, or one the CRM answers `404` for, is a `409`.
 - `DELETE /api/v1/integrations/crm` clears the encrypted credential and disables the integration, retaining children, links, lessons, skills, and history. Disconnected imported children become locally editable; the UI retains CRM provenance with `CRM отключена`.
 
 Manual sync does not delete a child missing from CRM. A CRM archive archives the local child while retaining all history. Oyla records whether an archive was CRM-driven; only that kind is automatically restored if CRM later returns `ACTIVE`. A manual Oyla archive/restore clears that marker so sync cannot silently reverse an Oyla decision.

@@ -21,7 +21,6 @@ import java.time.ZoneId
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import kz.oyla.server.model.ActivityType
-import kz.oyla.server.model.SkillCategory
 import kz.oyla.server.model.SkillLevel
 import kz.oyla.server.model.SystemSkillCatalog
 import kz.oyla.server.model.dto.AuthResponse
@@ -46,14 +45,16 @@ class SkillRoutesTest {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val clock = MutableClock(Instant.parse("2026-12-04T09:00:00Z"))
     private fun skill(code: String) = SystemSkillCatalog.skills.single { it.code == code }.id.toString()
+    private fun domainOf(code: String) = SystemSkillCatalog.skills.single { it.code == code }.domain
 
-    @Test fun `catalog lists the five categories in order with their skills`() = withServer {
+    @Test fun `catalog lists the 14 ABLLS domains of the CRM map in order with their skills`() = withServer {
         val owner = register("skills-catalog@example.com")
         val catalog = json.decodeFromString<List<SkillCategoryDto>>(client.get("/api/v1/skills") { bearer(owner.accessToken) }.bodyAsText())
-        assertEquals(SkillCategory.entries, catalog.map { it.code })
-        assertEquals("Академическая готовность", catalog.first().name)
+        assertEquals((1..14).map { "ABLLS_%02d".format(it) }, catalog.map { it.code })
+        assertEquals("Самообслуживание", catalog.first().name)
         assertTrue(catalog.all { it.skills.isNotEmpty() })
-        assertTrue(catalog.flatMap { it.skills }.all { it.code.startsWith(it.category.letter) })
+        assertEquals(1451, catalog.sumOf { it.skills.size })
+        assertTrue(catalog.all { category -> category.skills.all { it.category == category.code && it.maxScore == 4 } })
         assertEquals(HttpStatusCode.Unauthorized, client.get("/api/v1/skills").status)
     }
 
@@ -63,31 +64,38 @@ class SkillRoutesTest {
 
         val empty = profile(owner.accessToken, child.id)
         assertNull(empty.lastAssessment)
-        assertTrue(empty.categories.all { it.acquired == 0 && it.skills.all { s -> s.level == null } })
+        assertTrue(empty.categories.all { it.acquired == 0 && it.skills.all { s -> s.score == null } })
+        assertFalse(empty.crmLinked)
 
-        assess(owner.accessToken, child.id, "2026-10-01", "Л1" to SkillLevel.ACQUIRED, "Л4" to SkillLevel.PROMPTED, "А1" to SkillLevel.ACQUIRED)
-        // A partial re-assessment: А1 keeps its October level.
-        assess(owner.accessToken, child.id, "2026-11-20", "Л4" to SkillLevel.ACQUIRED, "Л7" to SkillLevel.PROMPTED)
+        // 1272 «Определяет лишний предмет», 1284 «Сохраняет внимание 5 минут», 1279 «Решает задания на классификацию»: domain 13.
+        assess(owner.accessToken, child.id, "2026-10-01", "734" to 4, "1272" to 2, "1284" to 4)
+        // A partial re-assessment: 1284 keeps its October score.
+        assess(owner.accessToken, child.id, "2026-11-20", "1272" to 4, "1279" to 1)
 
         val map = profile(owner.accessToken, child.id)
-        val cognitive = map.categories.single { it.code == SkillCategory.COGNITIVE }
-        assertEquals(2, cognitive.acquired)
-        assertEquals(1, cognitive.prompted)
-        assertEquals(1, cognitive.acquiredDelta)
-        val l4 = cognitive.skills.single { it.code == "Л4" }
-        assertEquals(SkillLevel.ACQUIRED, l4.level)
-        assertEquals(SkillLevel.PROMPTED, l4.previousLevel)
-        assertEquals("2026-11-20", l4.assessedOn)
-        val a1 = map.categories.single { it.code == SkillCategory.ACADEMIC_READINESS }.skills.single { it.code == "А1" }
-        assertEquals(SkillLevel.ACQUIRED, a1.level)
-        assertEquals("2026-10-01", a1.assessedOn)
+        val academic = map.categories.single { it.code == domainOf("1272") }
+        assertEquals(3, academic.scored)
+        assertEquals(2, academic.acquired)
+        assertEquals(1, academic.prompted)
+        assertEquals(1, academic.acquiredDelta)
+        val lishnee = academic.skills.single { it.code == "1272" }
+        assertEquals(4, lishnee.score)
+        assertEquals(2, lishnee.previousScore)
+        assertEquals(SkillLevel.ACQUIRED, lishnee.level)
+        assertEquals(SkillLevel.PROMPTED, lishnee.previousLevel)
+        assertEquals("2026-11-20", lishnee.assessedOn)
+        assertEquals(kz.oyla.server.model.SkillAssessmentSource.OYLA, lishnee.source)
+        val attention = academic.skills.single { it.code == "1284" }
+        assertEquals(4, attention.score)
+        assertEquals("2026-10-01", attention.assessedOn)
+        assertEquals(1, map.categories.single { it.code == domainOf("734") }.acquired)
         assertEquals("2026-11-20", map.lastAssessment?.assessedOn)
         assertEquals("2026-10-01", map.previousAssessment?.assessedOn)
 
         val history = json.decodeFromString<List<SkillAssessmentSummaryDto>>(client.get("/api/v1/children/${child.id}/skill-assessments") { bearer(owner.accessToken) }.bodyAsText())
         assertEquals(listOf("2026-11-20", "2026-10-01"), history.map { it.assessedOn })
         assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/children/${child.id}/skill-assessments/${history.first().id}") { bearer(owner.accessToken) }.status)
-        assertEquals(SkillLevel.PROMPTED, profile(owner.accessToken, child.id).categories.single { it.code == SkillCategory.COGNITIVE }.skills.single { it.code == "Л4" }.level)
+        assertEquals(2, profile(owner.accessToken, child.id).categories.single { it.code == domainOf("1272") }.skills.single { it.code == "1272" }.score)
     }
 
     @Test fun `assessment input is validated`() = withServer {
@@ -95,9 +103,12 @@ class SkillRoutesTest {
         val child = createChild(owner.accessToken, "Алия")
         assertEquals(HttpStatusCode.BadRequest, postAssessment(owner.accessToken, child.id, """{"scores":[]}""").status)
         assertEquals(HttpStatusCode.BadRequest, postAssessment(owner.accessToken, child.id, """{"scores":[{"skillId":"${java.util.UUID.randomUUID()}","level":"ACQUIRED"}]}""").status)
-        assertEquals(HttpStatusCode.BadRequest, postAssessment(owner.accessToken, child.id, """{"scores":[{"skillId":"${skill("А1")}","level":"ACQUIRED"},{"skillId":"${skill("А1")}","level":"PROMPTED"}]}""").status)
-        assertEquals(HttpStatusCode.BadRequest, postAssessment(owner.accessToken, child.id, """{"assessedOn":"2027-01-01","scores":[{"skillId":"${skill("А1")}","level":"ACQUIRED"}]}""").status)
-        assertEquals(HttpStatusCode.Created, postAssessment(owner.accessToken, child.id, """{"scores":[{"skillId":"${skill("А1")}","level":"ACQUIRED"}]}""").status)
+        assertEquals(HttpStatusCode.BadRequest, postAssessment(owner.accessToken, child.id, """{"scores":[{"skillId":"${skill("1284")}","level":"ACQUIRED"},{"skillId":"${skill("1284")}","level":"PROMPTED"}]}""").status)
+        assertEquals(HttpStatusCode.BadRequest, postAssessment(owner.accessToken, child.id, """{"assessedOn":"2027-01-01","scores":[{"skillId":"${skill("1284")}","level":"ACQUIRED"}]}""").status)
+        assertEquals(HttpStatusCode.BadRequest, postAssessment(owner.accessToken, child.id, """{"scores":[{"skillId":"${skill("1284")}","score":5}]}""").status)
+        assertEquals(HttpStatusCode.BadRequest, postAssessment(owner.accessToken, child.id, """{"scores":[{"skillId":"${skill("1284")}"}]}""").status)
+        assertEquals(HttpStatusCode.Created, postAssessment(owner.accessToken, child.id, """{"scores":[{"skillId":"${skill("1284")}","level":"ACQUIRED"}]}""").status)
+        assertEquals(4, profile(owner.accessToken, child.id).categories.flatMap { it.skills }.single { it.code == "1284" }.score)
         val created = json.decodeFromString<List<SkillAssessmentSummaryDto>>(client.get("/api/v1/children/${child.id}/skill-assessments") { bearer(owner.accessToken) }.bodyAsText())
         assertEquals("2026-12-04", created.single().assessedOn)
     }
@@ -107,23 +118,24 @@ class SkillRoutesTest {
         val b = register("skills-tenant-b@example.com")
         val child = createChild(a.accessToken, "Тимур")
         assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/children/${child.id}/skills") { bearer(b.accessToken) }.status)
-        assertEquals(HttpStatusCode.NotFound, postAssessment(b.accessToken, child.id, """{"scores":[{"skillId":"${skill("А1")}","level":"ACQUIRED"}]}""").status)
+        assertEquals(HttpStatusCode.NotFound, postAssessment(b.accessToken, child.id, """{"scores":[{"skillId":"${skill("1284")}","level":"ACQUIRED"}]}""").status)
         assertEquals(HttpStatusCode.NotFound, client.put("/api/v1/children/${child.id}/skill-goals") { bearer(b.accessToken); jsonBody("""{"skillIds":[]}""") }.status)
     }
 
     @Test fun `goals are replaced as a set and are met by an assessment`() = withServer {
         val owner = register("skills-goals@example.com")
         val child = createChild(owner.accessToken, "Мира")
-        setGoals(owner.accessToken, child.id, "А9", "Л7", "С6")
-        val goals = setGoals(owner.accessToken, child.id, "Л7", "С6", "М5")
-        assertEquals(listOf("Л7", "С6", "М5"), goals.map { it.code })
+        setGoals(owner.accessToken, child.id, "1285", "1279", "765")
+        val goals = setGoals(owner.accessToken, child.id, "1279", "765", "232")
+        assertEquals(listOf("1279", "765", "232"), goals.map { it.code })
 
-        assess(owner.accessToken, child.id, null, "Л7" to SkillLevel.ACQUIRED, "С6" to SkillLevel.PROMPTED)
+        // Only a full score (4 of 4) meets a goal.
+        assess(owner.accessToken, child.id, null, "1279" to 4, "765" to 3)
         val map = profile(owner.accessToken, child.id)
-        assertEquals(listOf("С6", "М5"), map.goals.map { it.code })
+        assertEquals(listOf("765", "232"), map.goals.map { it.code })
         val skills = map.categories.flatMap { it.skills }
-        assertTrue(skills.single { it.code == "М5" }.isGoal)
-        assertFalse(skills.single { it.code == "Л7" }.isGoal)
+        assertTrue(skills.single { it.code == "232" }.isGoal)
+        assertFalse(skills.single { it.code == "1279" }.isGoal)
 
         val tooMany = SystemSkillCatalog.skills.take(11).joinToString(",") { "\"${it.id}\"" }
         assertEquals(HttpStatusCode.BadRequest, client.put("/api/v1/children/${child.id}/skill-goals") { bearer(owner.accessToken); jsonBody("""{"skillIds":[$tooMany]}""") }.status)
@@ -134,16 +146,16 @@ class SkillRoutesTest {
         val exercises = json.decodeFromString<List<ContentExerciseDto>>(client.get("/api/v1/exercises") { bearer(owner.accessToken) }.bodyAsText())
         val oddOne = exercises.first { it.activityType == ActivityType.ODD_ONE }
         val links = json.decodeFromString<List<ExerciseSkillsDto>>(client.get("/api/v1/skills/exercise-links") { bearer(owner.accessToken) }.bodyAsText())
-        assertEquals(listOf(skill("Л4"), skill("Л7")), links.single { it.exerciseId == oddOne.id }.skillIds)
+        assertEquals(listOf("737", "880", "1272", "1373").map(::skill), links.single { it.exerciseId == oddOne.id }.skillIds)
 
-        val systemEdit = client.put("/api/v1/exercises/${oddOne.id}/skills") { bearer(owner.accessToken); jsonBody("""{"skillIds":["${skill("А1")}"]}""") }
+        val systemEdit = client.put("/api/v1/exercises/${oddOne.id}/skills") { bearer(owner.accessToken); jsonBody("""{"skillIds":["${skill("1284")}"]}""") }
         assertEquals(HttpStatusCode.Conflict, systemEdit.status)
 
         val copy = json.decodeFromString<ContentExerciseDto>(client.post("/api/v1/exercises/${oddOne.id}/duplicate") { bearer(owner.accessToken) }.bodyAsText())
-        assertEquals(listOf(skill("Л4"), skill("Л7")), exerciseSkills(owner.accessToken, copy.id).skillIds)
-        val updated = client.put("/api/v1/exercises/${copy.id}/skills") { bearer(owner.accessToken); jsonBody("""{"skillIds":["${skill("Л4")}","${skill("А9")}"]}""") }
+        assertEquals(listOf("737", "880", "1272", "1373").map(::skill), exerciseSkills(owner.accessToken, copy.id).skillIds)
+        val updated = client.put("/api/v1/exercises/${copy.id}/skills") { bearer(owner.accessToken); jsonBody("""{"skillIds":["${skill("1285")}","${skill("737")}"]}""") }
         assertEquals(HttpStatusCode.OK, updated.status)
-        assertEquals(listOf(skill("А9"), skill("Л4")), exerciseSkills(owner.accessToken, copy.id).skillIds)
+        assertEquals(listOf(skill("737"), skill("1285")), exerciseSkills(owner.accessToken, copy.id).skillIds)
 
         val other = register("skills-exercises-other@example.com")
         assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/exercises/${copy.id}/skills") { bearer(other.accessToken) }.status)
@@ -152,21 +164,23 @@ class SkillRoutesTest {
     @Test fun `specialist tablet gets a lesson plan built from the child's goals`() = withServer {
         val owner = register("plan@example.com"); val token = owner.accessToken
         val child = createChild(token, "Амир")
-        assess(token, child.id, null, "Л4" to SkillLevel.PROMPTED)
-        setGoals(token, child.id, "Л4", "Л12", "И1")
+        assess(token, child.id, null, "1272" to 2)
+        // 1272 «Определяет лишний предмет», 1404 «Работает с лабиринтами», 306 «Использует игрушки по назначению».
+        setGoals(token, child.id, "1272", "1404", "306")
         val tablet = activateDevice(token, "Кабинет 1 — специалист", "SPECIALIST", "plan-specialist")
 
         val plan = goalPlan(tablet, child.id)
-        assertEquals(listOf("Л4", "Л12", "И1"), plan.goals.map { it.code })
-        assertEquals("Под цели: Л4, Л12, И1", plan.name)
+        assertEquals(listOf("1272", "1404", "306"), plan.goals.map { it.code })
+        assertEquals("Под цели: 1272, 1404, 306", plan.name)
         assertEquals(SkillLevel.PROMPTED, plan.goals[0].level)
-        assertTrue("no exercise trains И1 yet", plan.goals[2].exerciseIds.isEmpty())
+        assertEquals(2, plan.goals[0].score)
+        assertTrue("no exercise trains 306 yet", plan.goals[2].exerciseIds.isEmpty())
         assertTrue(plan.items.isNotEmpty() && plan.items.sumOf { it.count } <= 12)
         assertEquals(plan.items.size, plan.items.map { it.exerciseId }.toSet().size)
         val links = plan.items.associate { it.exerciseId to exerciseSkills(token, it.exerciseId).skillIds }
-        assertTrue(links.values.any { skill("Л4") in it }); assertTrue(links.values.any { skill("Л12") in it })
-        // A generated game for a goal done with prompting runs at the middle level, twice.
-        val oddOne = plan.items.first { skill("Л4") in links.getValue(it.exerciseId) && it.level != null }
+        assertTrue(links.values.any { skill("1272") in it }); assertTrue(links.values.any { skill("1404") in it })
+        // A generated game for a goal scored 2 of 4 runs at the middle level, twice.
+        val oddOne = plan.items.first { skill("1272") in links.getValue(it.exerciseId) && it.level != null }
         assertEquals(2, oddOne.level); assertEquals(2, oddOne.count)
 
         // The plan is exactly what a lesson built by hand sends.
@@ -222,8 +236,8 @@ class SkillRoutesTest {
     }
     private suspend fun ApplicationTestBuilder.postAssessment(token: String, childId: String, body: String): HttpResponse =
         client.post("/api/v1/children/$childId/skill-assessments") { bearer(token); jsonBody(body) }
-    private suspend fun ApplicationTestBuilder.assess(token: String, childId: String, date: String?, vararg scores: Pair<String, SkillLevel>): SkillAssessmentDto {
-        val items = scores.joinToString(",") { (code, level) -> """{"skillId":"${skill(code)}","level":"$level"}""" }
+    private suspend fun ApplicationTestBuilder.assess(token: String, childId: String, date: String?, vararg scores: Pair<String, Int>): SkillAssessmentDto {
+        val items = scores.joinToString(",") { (code, score) -> """{"skillId":"${skill(code)}","score":$score}""" }
         val response = postAssessment(token, childId, """{${date?.let { "\"assessedOn\":\"$it\"," } ?: ""}"scores":[$items]}""")
         assertEquals(HttpStatusCode.Created, response.status)
         return json.decodeFromString(response.bodyAsText())

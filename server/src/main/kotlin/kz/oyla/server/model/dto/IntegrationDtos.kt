@@ -36,7 +36,8 @@ import kz.oyla.server.model.ExternalIntegrationType
 @Serializable data class ExternalCrmChildDto(
     val id: String,
     val firstName: String,
-    val lastName: String,
+    /** Empty or absent when the CRM has no surname. */
+    val lastName: String? = null,
     val birthDate: String,
     val status: String,
     val updatedAt: String
@@ -49,7 +50,7 @@ data class ExternalCrmHealthResponse(val isJsonObject: Boolean = true)
 @Serializable data class CrmChildPreviewDto(
     val externalId: String,
     val firstName: String,
-    val lastName: String,
+    val lastName: String? = null,
     val birthDate: String,
     val status: String,
     val externalUpdatedAt: String,

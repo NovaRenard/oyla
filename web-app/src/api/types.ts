@@ -208,16 +208,22 @@ export class ApiError extends Error {
   }
 }
 
-export type SkillCategoryCode = "ACADEMIC_READINESS" | "PLAY_SKILLS" | "COGNITIVE" | "SENSORY" | "FINE_MOTOR";
+/** A domain of the centre's ABLLS map: "ABLLS_01" … "ABLLS_14". */
+export type SkillCategoryCode = string;
 export type SkillLevel = "NOT_ACQUIRED" | "PROMPTED" | "ACQUIRED";
 export type SkillGoalStatus = "ACTIVE" | "ACHIEVED" | "REMOVED";
-export interface Skill { id: string; code: string; title: string; category: SkillCategoryCode; }
+/** Whether the skill can be practised and measured on the tablet. */
+export type SkillTablet = "FULL" | "PARTIAL" | "NONE";
+export type SkillAssessmentSource = "OYLA" | "CRM";
+/** A skill of the ABLLS map; code is its number in the CRM, scores run 0..maxScore. */
+export interface Skill { id: string; code: string; title: string; category: SkillCategoryCode; subdomain: string; maxScore: number; tablet: SkillTablet; }
 export interface SkillCategory { code: SkillCategoryCode; letter: string; name: string; skills: Skill[]; }
 export interface ExerciseSkills { exerciseId: string; skillIds: string[]; }
 export interface SkillPractice { attempts: number; correct: number; lastPracticedAt?: string; }
-export interface ChildSkill { id: string; code: string; title: string; level?: SkillLevel; previousLevel?: SkillLevel; assessedOn?: string; isGoal: boolean; practice?: SkillPractice; }
-export interface ChildSkillCategory { code: SkillCategoryCode; letter: string; name: string; total: number; acquired: number; prompted: number; acquiredDelta: number; skills: ChildSkill[]; }
-export interface SkillAssessmentSummary { id: string; assessedOn: string; specialistId?: string; specialistName?: string; note?: string; scoredCount: number; createdAt: string; }
-export interface SkillAssessment { summary: SkillAssessmentSummary; scores: Array<{ skillId: string; code: string; level: SkillLevel }>; }
+export interface ChildSkill { id: string; code: string; title: string; subdomain: string; maxScore: number; tablet: SkillTablet; score?: number; previousScore?: number; level?: SkillLevel; previousLevel?: SkillLevel; assessedOn?: string; source?: SkillAssessmentSource; isGoal: boolean; practice?: SkillPractice; }
+export interface ChildSkillCategory { code: SkillCategoryCode; letter: string; name: string; total: number; scored: number; acquired: number; prompted: number; acquiredDelta: number; skills: ChildSkill[]; }
+export interface SkillAssessmentSummary { id: string; assessedOn: string; specialistId?: string; specialistName?: string; note?: string; scoredCount: number; createdAt: string; source?: SkillAssessmentSource; }
+export interface SkillAssessment { summary: SkillAssessmentSummary; scores: Array<{ skillId: string; code: string; score: number; level: SkillLevel }>; }
 export interface SkillGoal { id: string; skillId: string; code: string; title: string; category: SkillCategoryCode; status: SkillGoalStatus; createdAt: string; closedAt?: string; }
-export interface ChildSkillProfile { childId: string; categories: ChildSkillCategory[]; lastAssessment?: SkillAssessmentSummary; previousAssessment?: SkillAssessmentSummary; goals: SkillGoal[]; practiceSince: string; }
+export interface ChildSkillProfile { childId: string; categories: ChildSkillCategory[]; lastAssessment?: SkillAssessmentSummary; previousAssessment?: SkillAssessmentSummary; goals: SkillGoal[]; practiceSince: string; crmLinked?: boolean; }
+export interface CrmSkillSync { status: "UPDATED" | "UNCHANGED" | "EMPTY"; imported: number; skipped: number; assessment?: SkillAssessmentSummary; }

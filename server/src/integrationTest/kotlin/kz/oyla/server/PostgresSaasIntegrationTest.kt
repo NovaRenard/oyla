@@ -154,14 +154,15 @@ class PostgresSaasIntegrationTest {
         val childId = UUID.fromString(child.id)
 
         val skills = kz.oyla.server.repository.DatabaseSkillRepository()
-        assertEquals(57, skills.listSkills().size)
+        assertEquals(1451, skills.listSkills().size)
+        assertEquals(14, skills.listDomains().size)
         val oddOne = UUID.fromString(queryText("SELECT id::text FROM content_exercises WHERE ownership = 'SYSTEM' AND activity_type = 'ODD_ONE' LIMIT 1"))
         val oddOneSkills = skills.exerciseSkills(listOf(oddOne))[oddOne].orEmpty()
         assertEquals(kz.oyla.server.model.SystemSkillCatalog.skillsByActivityType.getValue(ActivityType.ODD_ONE).map { it.id }.toSet(), oddOneSkills.toSet())
 
         val (first, second) = skills.listSkills().take(2).map { it.id }
         val assessment = kz.oyla.server.model.SkillAssessmentRecord(UUID.randomUUID(), centerId, childId, java.time.LocalDate.parse("2026-08-01"), null, userId, "старт", clock.instant(),
-            mapOf(first to kz.oyla.server.model.SkillLevel.ACQUIRED, second to kz.oyla.server.model.SkillLevel.PROMPTED))
+            mapOf(first to 4, second to 2))
         skills.insertAssessment(assessment)
         assertEquals(assessment.scores, skills.listAssessments(centerId, childId).single().scores)
 

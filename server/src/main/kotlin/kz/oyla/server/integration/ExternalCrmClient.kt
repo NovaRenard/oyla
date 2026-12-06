@@ -15,7 +15,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.Serializable
 import kz.oyla.server.model.ChildStatus
+import kz.oyla.server.model.CrmChildAblls
+import kz.oyla.server.model.CrmSkillScore
+import kz.oyla.server.model.MaxSkillScore
 import kz.oyla.server.model.ExternalCrmChild
 import kz.oyla.server.model.dto.CrmConnectionTestStatus
 import kz.oyla.server.model.dto.ExternalCrmChildDto
@@ -31,7 +35,17 @@ sealed interface ExternalCrmResult<out T> {
 interface ExternalCrmClient {
     suspend fun checkConnection(baseUrl: String, apiKey: String): ExternalCrmResult<ExternalCrmHealthResponse>
     suspend fun listChildren(baseUrl: String, apiKey: String): ExternalCrmResult<List<ExternalCrmChild>>
+    /** The child's ABLLS state; Success(null) when the CRM answers 404 (unknown child, not exported, ABLLS off). */
+    suspend fun childAblls(baseUrl: String, apiKey: String, externalChildId: String): ExternalCrmResult<CrmChildAblls?>
 }
+
+@Serializable internal data class ExternalCrmAssessmentRefDto(val id: String, val date: String, val updatedAt: String? = null)
+@Serializable internal data class ExternalCrmScoreDto(val skillId: Int, val score: Int, val source: String? = null, val scoredAt: String? = null)
+@Serializable internal data class ExternalCrmAbllsDto(
+    val completedAssessment: ExternalCrmAssessmentRefDto? = null,
+    val draftAssessment: ExternalCrmAssessmentRefDto? = null,
+    val scores: List<ExternalCrmScoreDto>
+)
 
 /** Server-only client. Redirects are rejected; Authorization is never logged or exposed. */
 class SecureExternalCrmClient(
@@ -60,7 +74,16 @@ class SecureExternalCrmClient(
         children
     }
 
-    private suspend fun <T> request(baseUrl: String, apiKey: String, path: String, decode: (String) -> T): ExternalCrmResult<T> {
+    override suspend fun childAblls(baseUrl: String, apiKey: String, externalChildId: String): ExternalCrmResult<CrmChildAblls?> {
+        val id = externalChildId.trim().takeIf { it.isNotEmpty() && it.length <= 255 } ?: return ExternalCrmResult.Failure(CrmConnectionTestStatus.INVALID_RESPONSE)
+        val segment = java.net.URLEncoder.encode(id, Charsets.UTF_8).replace("+", "%20")
+        return request<CrmChildAblls?>(baseUrl, apiKey, "$ChildrenPath/$segment/ablls", notFound = { null }) { payload ->
+            val obj = json.parseToJsonElement(payload) as? JsonObject ?: throw CrmPayloadException
+            json.decodeFromJsonElement(ExternalCrmAbllsDto.serializer(), obj).toValidated()
+        }
+    }
+
+    private suspend fun <T> request(baseUrl: String, apiKey: String, path: String, notFound: (() -> T)? = null, decode: (String) -> T): ExternalCrmResult<T> {
         if (apiKey.isBlank() || apiKey.length > MaxCredentialLength) return ExternalCrmResult.Failure(CrmConnectionTestStatus.AUTH_FAILED)
         val base = try { policy.validateBaseUrl(baseUrl).uri } catch (error: OutboundUrlException) { return ExternalCrmResult.Failure(error.toConnectionStatus()) }
         val uri = policy.endpoint(base, path)
@@ -80,6 +103,7 @@ class SecureExternalCrmClient(
             }
             val duration = (System.nanoTime() - started) / 1_000_000
             if (response.statusCode() in 401..403) { response.body().close(); return ExternalCrmResult.Failure(CrmConnectionTestStatus.AUTH_FAILED) }
+            if (response.statusCode() == 404 && notFound != null) { response.body().close(); return ExternalCrmResult.Success(notFound(), 404, duration) }
             if (response.statusCode() !in 200..299) {
                 response.body().close()
                 if (response.statusCode() >= 500 && attempt + 1 < attempts) { delay(200L * (attempt + 1)); return@repeat }
@@ -102,11 +126,30 @@ class SecureExternalCrmClient(
     private fun ExternalCrmChildDto.toValidatedChild(): ExternalCrmChild {
         val id = id.trim().takeIf { it.isNotEmpty() && it.length <= 255 } ?: throw CrmPayloadException
         val first = firstName.trim().takeIf { it.isNotEmpty() && it.length <= 100 } ?: throw CrmPayloadException
-        val last = lastName.trim().takeIf { it.isNotEmpty() && it.length <= 100 } ?: throw CrmPayloadException
+        val last = lastName?.trim().orEmpty().takeIf { it.length <= 100 } ?: throw CrmPayloadException
         val date = runCatching { LocalDate.parse(birthDate) }.getOrElse { throw CrmPayloadException }
         val updated = runCatching { Instant.parse(updatedAt) }.getOrElse { throw CrmPayloadException }
         val mappedStatus = when (status.uppercase()) { "ACTIVE" -> ChildStatus.ACTIVE; "ARCHIVED", "INACTIVE" -> ChildStatus.ARCHIVED; else -> throw CrmPayloadException }
-        return ExternalCrmChild(id, first, last, date, mappedStatus, updated)
+        return ExternalCrmChild(id, first, last.ifEmpty { null }, date, mappedStatus, updated)
+    }
+
+    /** All-or-nothing, like the children list: one bad score rejects the whole answer. */
+    private fun ExternalCrmAbllsDto.toValidated(): CrmChildAblls {
+        fun ExternalCrmAssessmentRefDto.checkedId() = id.trim().takeIf { it.isNotEmpty() && it.length <= 64 } ?: throw CrmPayloadException
+        fun ExternalCrmAssessmentRefDto.checkedDate() = runCatching { LocalDate.parse(date) }.getOrElse { throw CrmPayloadException }
+        if (scores.size > MaxAbllsScores) throw CrmPayloadException
+        val parsed = scores.map { item ->
+            if (item.skillId <= 0 || item.score !in 0..MaxSkillScore) throw CrmPayloadException
+            val scoredAt = item.scoredAt?.let { runCatching { Instant.parse(it) }.getOrElse { throw CrmPayloadException } }
+            CrmSkillScore(item.skillId, item.score, item.source.equals("oyla", ignoreCase = true), scoredAt)
+        }
+        if (parsed.map { it.skillId }.toSet().size != parsed.size) throw CrmPayloadException
+        return CrmChildAblls(
+            completedAssessment?.checkedId(), completedAssessment?.checkedDate(),
+            draftAssessment?.checkedId(), draftAssessment?.checkedDate(),
+            draftAssessment?.updatedAt?.let { runCatching { Instant.parse(it) }.getOrElse { throw CrmPayloadException } },
+            parsed
+        )
     }
 
     private fun Throwable.toConnectionStatus(): CrmConnectionTestStatus = when (this) {
@@ -123,6 +166,7 @@ class SecureExternalCrmClient(
         const val ChildrenPath = "/api/integrations/oyla/v1/children"
         const val MaxBodyBytes = 1_048_576
         const val MaxChildren = 10_000
+        const val MaxAbllsScores = 5_000
         const val MaxCredentialLength = 4096
         const val MaxAttempts = 2
         val retryableFailures = setOf(CrmConnectionTestStatus.UNREACHABLE, CrmConnectionTestStatus.TIMEOUT)

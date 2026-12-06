@@ -8,7 +8,8 @@ import java.util.UUID
 import kz.oyla.server.model.ContentOwnership
 import kz.oyla.server.model.MembershipRole
 import kz.oyla.server.model.SkillAssessmentRecord
-import kz.oyla.server.model.SkillCategory
+import kz.oyla.server.model.CrmChildAblls
+import kz.oyla.server.model.SkillAssessmentSource
 import kz.oyla.server.model.SkillGoalRecord
 import kz.oyla.server.model.SkillGoalStatus
 import kz.oyla.server.model.SkillLevel
@@ -20,6 +21,8 @@ import kz.oyla.server.model.dto.LessonPlanItemInput
 import kz.oyla.server.model.dto.ChildSkillDto
 import kz.oyla.server.model.dto.ChildSkillProfileDto
 import kz.oyla.server.model.dto.CreateSkillAssessmentRequest
+import kz.oyla.server.model.dto.CrmSkillSyncDto
+import kz.oyla.server.model.dto.CrmSkillSyncStatus
 import kz.oyla.server.model.dto.ExerciseSkillsDto
 import kz.oyla.server.model.dto.SkillAssessmentDto
 import kz.oyla.server.model.dto.SkillAssessmentSummaryDto
@@ -33,22 +36,32 @@ import kz.oyla.server.repository.ContentRepository
 import kz.oyla.server.repository.SaasRepository
 import kz.oyla.server.repository.SkillRepository
 
+/** The child's ABLLS state in the centre's CRM, for children imported from it. */
+interface CrmSkillSource {
+    /** The child is linked to an active CRM connection. */
+    suspend fun isLinked(centerId: UUID, childId: UUID): Boolean
+    /** Throws [ApiException] when the child is not linked or the CRM cannot be reached. */
+    suspend fun childAblls(centerId: UUID, childId: UUID): CrmChildAblls
+}
+
 /**
- * ABLLS-based skill map: the skill catalogue, which skills each exercise trains, and per-child
- * assessments and goals. A child's current level of a skill is the one from the newest
- * assessment that scored it, so a partial re-assessment keeps the other skills as they were.
+ * The centre's ABLLS skill map (the same map as in its CRM, scored 0–4): the catalogue, which skills
+ * each exercise trains, and per-child assessments and goals. A child's current score of a skill is
+ * the one from the newest assessment that scored it, so a partial re-assessment keeps the other
+ * skills as they were. A CRM-linked child's scores can be copied in from the CRM as an assessment.
  */
 class SkillService(
     private val skills: SkillRepository,
     private val tenants: SaasRepository,
     private val content: ContentRepository,
     private val clock: Clock = Clock.systemUTC(),
-    private val practiceWindow: Duration = Duration.ofDays(30)
+    private val practiceWindow: Duration = Duration.ofDays(30),
+    private val crm: CrmSkillSource? = null
 ) {
     suspend fun catalog(): List<SkillCategoryDto> {
-        val all = skills.listSkills()
-        return SkillCategory.entries.map { category ->
-            SkillCategoryDto(category, category.letter, category.title, all.filter { it.category == category }.map { it.toDto() })
+        val all = skills.listSkills().groupBy { it.domain }
+        return skills.listDomains().map { domain ->
+            SkillCategoryDto(domain.code, domain.letter, domain.name, all[domain.code].orEmpty().map { it.toDto() })
         }
     }
 
@@ -80,25 +93,30 @@ class SkillService(
         requireChild(context, childId)
         val catalog = skills.listSkills()
         val assessments = skills.listAssessments(context.center.id, childId)
-        val current = levels(assessments)
-        val before = levels(assessments.drop(1))
+        val current = scores(assessments)
+        val before = scores(assessments.drop(1))
         val goals = skills.listGoals(context.center.id, childId)
         val goalSkillIds = goals.filter { it.status == SkillGoalStatus.ACTIVE }.map { it.skillId }.toSet()
         val since = clock.instant().minus(practiceWindow)
         val practice = skills.practice(context.center.id, childId, since)
-        val categories = SkillCategory.entries.map { category ->
-            val items = catalog.filter { it.category == category }
+        val byDomain = catalog.groupBy { it.domain }
+        val compare = assessments.size >= 2
+        val categories = skills.listDomains().map { domain ->
+            val items = byDomain[domain.code].orEmpty()
+            fun mastered(state: Map<UUID, CurrentScore>) = items.count { skill -> state[skill.id]?.let { it.score >= skill.maxScore } == true }
             ChildSkillCategoryDto(
-                code = category, letter = category.letter, name = category.title, total = items.size,
-                acquired = items.count { current[it.id]?.first == SkillLevel.ACQUIRED },
-                prompted = items.count { current[it.id]?.first == SkillLevel.PROMPTED },
-                acquiredDelta = if (assessments.size < 2) 0 else
-                    items.count { current[it.id]?.first == SkillLevel.ACQUIRED } - items.count { before[it.id]?.first == SkillLevel.ACQUIRED },
+                code = domain.code, letter = domain.letter, name = domain.name, total = items.size,
+                scored = items.count { it.id in current },
+                acquired = mastered(current),
+                prompted = items.count { skill -> current[skill.id]?.let { it.score in 1 until skill.maxScore } == true },
+                acquiredDelta = if (compare) mastered(current) - mastered(before) else 0,
                 skills = items.map { skill ->
+                    val now = current[skill.id]
+                    val previous = if (compare) before[skill.id] else null
                     ChildSkillDto(
-                        skill.id.toString(), skill.code, skill.title, current[skill.id]?.first,
-                        if (assessments.size < 2) null else before[skill.id]?.first,
-                        current[skill.id]?.second?.toString(), skill.id in goalSkillIds,
+                        skill.id.toString(), skill.code, skill.title, skill.subdomain, skill.maxScore, skill.tablet,
+                        now?.score, previous?.score, now?.let { SkillLevel.of(it.score, skill.maxScore) }, previous?.let { SkillLevel.of(it.score, skill.maxScore) },
+                        now?.date?.toString(), now?.source, skill.id in goalSkillIds,
                         practice[skill.id]?.let { SkillPracticeDto(it.attempts, it.correct, it.lastPracticedAt?.toString()) }
                     )
                 }
@@ -106,7 +124,8 @@ class SkillService(
         }
         val names = specialistNames(context, assessments.take(2))
         return ChildSkillProfileDto(childId.toString(), categories, assessments.getOrNull(0)?.summary(names), assessments.getOrNull(1)?.summary(names),
-            goals.filter { it.status == SkillGoalStatus.ACTIVE }.map { it.toDto(catalog) }, since.toString())
+            goals.filter { it.status == SkillGoalStatus.ACTIVE }.mapNotNull { it.toDto(catalog) }, since.toString(),
+            crm?.isLinked(context.center.id, childId) == true)
     }
 
     suspend fun assessments(context: CenterContext, childId: UUID): List<SkillAssessmentSummaryDto> {
@@ -126,11 +145,18 @@ class SkillService(
         requireChild(context, childId)
         if (request.scores.isEmpty()) throw ApiException.validation("Отметьте хотя бы один навык")
         val catalog = skills.listSkills().associateBy { it.id }
-        val scores = linkedMapOf<UUID, SkillLevel>()
+        val scores = linkedMapOf<UUID, Int>()
         request.scores.forEach { input ->
             val id = input.skillId.toUuid("Некорректный навык")
-            if (id !in catalog) throw ApiException.validation("Неизвестный навык")
-            if (scores.put(id, input.level) != null) throw ApiException.validation("Навык отмечен дважды")
+            val skill = catalog[id] ?: throw ApiException.validation("Неизвестный навык")
+            val score = input.score ?: when (input.level) {
+                SkillLevel.NOT_ACQUIRED -> 0
+                SkillLevel.PROMPTED -> (skill.maxScore / 2).coerceAtLeast(1)
+                SkillLevel.ACQUIRED -> skill.maxScore
+                null -> throw ApiException.validation("Укажите оценку навыка")
+            }
+            if (score !in 0..skill.maxScore) throw ApiException.validation("Оценка навыка ${skill.code} должна быть от 0 до ${skill.maxScore}")
+            if (scores.put(id, score) != null) throw ApiException.validation("Навык отмечен дважды")
         }
         val today = LocalDate.now(clock.withZone(centerZone(context)))
         val assessedOn = request.assessedOn?.trim()?.takeIf { it.isNotEmpty() }?.let {
@@ -144,9 +170,53 @@ class SkillService(
         val now = clock.instant()
         val record = SkillAssessmentRecord(UUID.randomUUID(), context.center.id, childId, assessedOn, specialistId, context.user.id, note, now, scores)
         skills.insertAssessment(record)
-        // A goal is met once an assessment shows the skill done without help.
-        skills.achieveGoals(context.center.id, childId, scores.filterValues { it == SkillLevel.ACQUIRED }.keys, now)
+        // A goal is met once an assessment shows the skill fully mastered.
+        skills.achieveGoals(context.center.id, childId, scores.filter { (id, score) -> score >= catalog.getValue(id).maxScore }.keys, now)
         return record.toDto(catalog.values.toList(), specialistNames(context, listOf(record)))
+    }
+
+    /**
+     * Copies the child's current ABLLS scores from the CRM into Oyla as one assessment (source CRM),
+     * dated when the CRM last changed them, so newer specialist assessments in Oyla still win. The
+     * previous CRM copy is replaced; an unchanged CRM state is not copied again.
+     */
+    suspend fun syncFromCrm(context: CenterContext, childId: UUID): CrmSkillSyncDto {
+        requireChild(context, childId)
+        val source = crm ?: throw ApiException.integrationNotConnected()
+        val state = source.childAblls(context.center.id, childId)
+        val catalog = skills.listSkills()
+        val byNumber = catalog.associateBy { it.externalId }
+        val scores = linkedMapOf<UUID, Int>()
+        var skipped = 0
+        state.scores.forEach { item ->
+            val skill = byNumber[item.skillId]
+            if (skill == null || item.score !in 0..skill.maxScore) skipped++ else scores[skill.id] = item.score
+        }
+        if (scores.isEmpty()) return CrmSkillSyncDto(CrmSkillSyncStatus.EMPTY, 0, skipped)
+        val reference = listOfNotNull(state.completedAssessmentId?.let { "completed:$it" }, state.draftAssessmentId?.let { "draft:$it@${state.draftUpdatedAt}" })
+            .joinToString("|").take(200)
+        val existing = skills.listAssessments(context.center.id, childId).filter { it.source == SkillAssessmentSource.CRM }
+        val names = emptyMap<UUID, String>()
+        existing.firstOrNull { it.externalRef == reference && it.scores == scores }?.let {
+            return CrmSkillSyncDto(CrmSkillSyncStatus.UNCHANGED, scores.size, skipped, it.summary(names))
+        }
+        val zone = centerZone(context)
+        val today = LocalDate.now(clock.withZone(zone))
+        // Dated by the CRM's last change: draft scores edited after the draft's own date are that recent.
+        val draftChangedOn = listOfNotNull(state.draftOn, state.draftUpdatedAt?.atZone(zone)?.toLocalDate()).maxOrNull()
+        val assessedOn = (draftChangedOn ?: state.completedOn ?: today).let { if (it.isAfter(today)) today else it }
+        val note = buildList {
+            state.completedOn?.let { add("итоговая оценка от ${it.format(RuDate)}") }
+            state.draftOn?.let { add("текущая оценка от ${it.format(RuDate)}") }
+        }.joinToString(", ").let { if (it.isEmpty()) "Оценка ABLLS из CRM" else "Из CRM: $it" }
+        val now = clock.instant()
+        val record = SkillAssessmentRecord(UUID.randomUUID(), context.center.id, childId, assessedOn, null, context.user.id, note, now, scores,
+            SkillAssessmentSource.CRM, reference.ifEmpty { null })
+        skills.insertAssessment(record)
+        existing.forEach { skills.deleteAssessment(context.center.id, childId, it.id) }
+        val byId = catalog.associateBy { it.id }
+        skills.achieveGoals(context.center.id, childId, scores.filter { (id, score) -> score >= byId.getValue(id).maxScore }.keys, now)
+        return CrmSkillSyncDto(CrmSkillSyncStatus.UPDATED, scores.size, skipped, record.summary(names))
     }
 
     suspend fun deleteAssessment(context: CenterContext, childId: UUID, assessmentId: UUID) {
@@ -162,7 +232,7 @@ class SkillService(
         val selected = resolveSkills(rawSkillIds)
         skills.replaceActiveGoals(context.center.id, childId, selected.map { it.id }, clock.instant())
         val catalog = skills.listSkills()
-        return skills.listGoals(context.center.id, childId).filter { it.status == SkillGoalStatus.ACTIVE }.map { it.toDto(catalog) }
+        return skills.listGoals(context.center.id, childId).filter { it.status == SkillGoalStatus.ACTIVE }.mapNotNull { it.toDto(catalog) }
     }
 
     /**
@@ -174,8 +244,8 @@ class SkillService(
     suspend fun goalPlan(centerId: UUID, childId: UUID): GoalPlanDto {
         tenants.findChild(centerId, childId)?.takeIf { it.status == kz.oyla.server.model.ChildStatus.ACTIVE } ?: throw ApiException.childNotFound()
         val catalog = skills.listSkills().associateBy { it.id }
-        val goals = skills.listGoals(centerId, childId).filter { it.status == SkillGoalStatus.ACTIVE }.sortedBy { it.createdAt }
-        val current = levels(skills.listAssessments(centerId, childId))
+        val goals = skills.listGoals(centerId, childId).filter { it.status == SkillGoalStatus.ACTIVE && it.skillId in catalog }.sortedBy { it.createdAt }
+        val current = scores(skills.listAssessments(centerId, childId))
         val exercises = content.listExercises(centerId, ContentExerciseFilter(status = kz.oyla.server.model.ContentStatus.ACTIVE))
         val links = skills.exerciseSkills(exercises.map { it.id })
         val goalSkillIds = goals.map { it.skillId }.toSet()
@@ -192,10 +262,14 @@ class SkillService(
                 .filter { it.id !in used }.take(ExercisesPerGoal)
             picked.forEach { exercise ->
                 val generated = exercise.gameConfig?.generate == true && GameGenerator.supports(exercise.activityType)
-                val level = if (!generated) null else when (current[goal.skillId]?.first) { SkillLevel.PROMPTED -> 2; SkillLevel.ACQUIRED -> 3; else -> 1 }
+                // Game difficulty follows the score: 0–1 easy, 2–3 middle, mastered hard.
+                val score = current[goal.skillId]?.score
+                val level = if (!generated) null else when { score == null || score <= 1 -> 1; score < skill.maxScore -> 2; else -> 3 }
                 if (used.values.sumOf { it.count } < MaxGoalPlanTasks) used[exercise.id] = LessonPlanItemInput(exercise.id.toString(), if (generated) 2 else 1, level)
             }
-            GoalPlanGoalDto(skill.id.toString(), skill.code, skill.title, skill.category, current[goal.skillId]?.first, matching.map { it.id.toString() })
+            val score = current[goal.skillId]?.score
+            GoalPlanGoalDto(skill.id.toString(), skill.code, skill.title, skill.domain, score?.let { SkillLevel.of(it, skill.maxScore) }, score, skill.maxScore,
+                matching.map { it.id.toString() })
         }
         val codes = goals.map { catalog.getValue(it.skillId).code }
         return GoalPlanDto(childId.toString(), goalDtos, used.values.toList(), if (codes.isEmpty()) "Под цели" else "Под цели: ${codes.take(4).joinToString(", ")}")
@@ -219,26 +293,29 @@ class SkillService(
 
     private fun centerZone(context: CenterContext): ZoneId = runCatching { ZoneId.of(context.center.timezone) }.getOrDefault(ZoneId.of("UTC"))
 
-    /** skillId → (level, date) from the newest assessment that scored each skill; [newestFirst] as the repository orders it. */
-    private fun levels(newestFirst: List<SkillAssessmentRecord>): Map<UUID, Pair<SkillLevel, LocalDate>> {
-        val result = hashMapOf<UUID, Pair<SkillLevel, LocalDate>>()
-        newestFirst.forEach { assessment -> assessment.scores.forEach { (skillId, level) -> result.putIfAbsent(skillId, level to assessment.assessedOn) } }
+    private data class CurrentScore(val score: Int, val date: LocalDate, val source: SkillAssessmentSource)
+
+    /** skillId → score from the newest assessment that scored each skill; [newestFirst] as the repository orders it. */
+    private fun scores(newestFirst: List<SkillAssessmentRecord>): Map<UUID, CurrentScore> {
+        val result = hashMapOf<UUID, CurrentScore>()
+        newestFirst.forEach { assessment -> assessment.scores.forEach { (skillId, score) -> result.putIfAbsent(skillId, CurrentScore(score, assessment.assessedOn, assessment.source)) } }
         return result
     }
 
-    private fun SkillRecord.toDto() = SkillDto(id.toString(), code, title, category)
+    private fun SkillRecord.toDto() = SkillDto(id.toString(), code, title, domain, subdomain, maxScore, tablet)
     private fun SkillAssessmentRecord.summary(names: Map<UUID, String>) = SkillAssessmentSummaryDto(
-        id.toString(), assessedOn.toString(), specialistId?.toString(), specialistId?.let(names::get), note, scores.size, createdAt.toString()
+        id.toString(), assessedOn.toString(), specialistId?.toString(), specialistId?.let(names::get), note, scores.size, createdAt.toString(), source
     )
     private fun SkillAssessmentRecord.toDto(catalog: List<SkillRecord>, names: Map<UUID, String>): SkillAssessmentDto {
         val order = catalog.withIndex().associate { it.value.id to it.index }
         val byId = catalog.associateBy { it.id }
         return SkillAssessmentDto(summary(names), scores.entries.sortedBy { order[it.key] ?: Int.MAX_VALUE }
-            .map { (skillId, level) -> SkillScoreDto(skillId.toString(), byId[skillId]?.code.orEmpty(), level) })
+            .map { (skillId, score) -> SkillScoreDto(skillId.toString(), byId[skillId]?.code.orEmpty(), score, SkillLevel.of(score, byId[skillId]?.maxScore ?: kz.oyla.server.model.MaxSkillScore)) })
     }
-    private fun SkillGoalRecord.toDto(catalog: List<SkillRecord>): SkillGoalDto {
-        val skill = catalog.first { it.id == skillId }
-        return SkillGoalDto(id.toString(), skillId.toString(), skill.code, skill.title, skill.category, status, createdAt.toString(), closedAt?.toString())
+    /** Null for a goal on a skill no longer in the map. */
+    private fun SkillGoalRecord.toDto(catalog: List<SkillRecord>): SkillGoalDto? {
+        val skill = catalog.firstOrNull { it.id == skillId } ?: return null
+        return SkillGoalDto(id.toString(), skillId.toString(), skill.code, skill.title, skill.domain, status, createdAt.toString(), closedAt?.toString())
     }
     private fun String.toUuid(message: String): UUID = runCatching { UUID.fromString(trim()) }.getOrElse { throw ApiException.validation(message) }
 
@@ -247,6 +324,7 @@ class SkillService(
         const val MaxActiveGoals = 10
         const val ExercisesPerGoal = 2
         const val MaxGoalPlanTasks = 12
+        val RuDate: java.time.format.DateTimeFormatter = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy")
         val editorRoles = setOf(MembershipRole.OWNER, MembershipRole.ADMIN, MembershipRole.METHODIST)
         val managementRoles = setOf(MembershipRole.OWNER, MembershipRole.ADMIN)
         fun exerciseNotFound() = ApiException.notFound("Упражнение не найдено")

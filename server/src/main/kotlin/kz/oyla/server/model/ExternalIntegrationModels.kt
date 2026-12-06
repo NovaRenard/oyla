@@ -42,7 +42,8 @@ data class ExternalEntityLinkRecord(
 data class ExternalCrmChild(
     val externalId: String,
     val firstName: String,
-    val lastName: String,
+    /** Null when the CRM has no surname. */
+    val lastName: String?,
     val birthDate: LocalDate,
     val status: ChildStatus,
     val externalUpdatedAt: Instant
@@ -50,6 +51,8 @@ data class ExternalCrmChild(
 
 data class ImportedChildSource(
     val integrationId: UUID,
+    /** The child's id in the CRM. */
+    val externalId: String,
     val integrationName: String,
     val integrationStatus: ExternalIntegrationStatus,
     val lastSyncedAt: Instant?

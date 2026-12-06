@@ -1,4 +1,4 @@
-import { ApiError, type ActivationCode, type ActivityType, type AuthResponse, type Center, type Child, type ContentExercise, type ContentOwnership, type CrmChildrenPreview, type CrmConnectionTest, type CrmImportResult, type CrmIntegration, type CrmSyncResult, type Device, type DeviceRole, type DeviceStatus, type GameExerciseConfig, type Lesson, type LessonDetails, type LessonStatus, type LessonTemplate, type MediaAsset, type MeResponse, type Specialist, type WhiteboardExerciseConfig, type SkillCategory, type ExerciseSkills, type ChildSkillProfile, type SkillAssessmentSummary, type SkillAssessment, type SkillGoal, type SkillLevel } from "./types";
+import { ApiError, type ActivationCode, type ActivityType, type AuthResponse, type Center, type Child, type ContentExercise, type ContentOwnership, type CrmChildrenPreview, type CrmConnectionTest, type CrmImportResult, type CrmIntegration, type CrmSyncResult, type Device, type DeviceRole, type DeviceStatus, type GameExerciseConfig, type Lesson, type LessonDetails, type LessonStatus, type LessonTemplate, type MediaAsset, type MeResponse, type Specialist, type WhiteboardExerciseConfig, type SkillCategory, type ExerciseSkills, type ChildSkillProfile, type SkillAssessmentSummary, type SkillAssessment, type SkillGoal, type CrmSkillSync } from "./types";
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? "";
 let accessToken: string | null = null;
@@ -153,9 +153,10 @@ export const api = {
   exerciseSkills: (id: string) => authenticated<ExerciseSkills>(`/api/v1/exercises/${id}/skills`),
   replaceExerciseSkills: (id: string, skillIds: string[]) => authenticated<ExerciseSkills>(`/api/v1/exercises/${id}/skills`, { method: "PUT", body: { skillIds } }),
   childSkills: (childId: string) => authenticated<ChildSkillProfile>(`/api/v1/children/${childId}/skills`),
+  syncChildSkillsFromCrm: (childId: string) => authenticated<CrmSkillSync>(`/api/v1/children/${childId}/skills/sync-crm`, { method: "POST" }),
   skillAssessments: (childId: string) => authenticated<SkillAssessmentSummary[]>(`/api/v1/children/${childId}/skill-assessments`),
   skillAssessment: (childId: string, id: string) => authenticated<SkillAssessment>(`/api/v1/children/${childId}/skill-assessments/${id}`),
-  createSkillAssessment: (childId: string, input: { assessedOn?: string; specialistId?: string; note?: string; scores: Array<{ skillId: string; level: SkillLevel }> }) => authenticated<SkillAssessment>(`/api/v1/children/${childId}/skill-assessments`, { method: "POST", body: input }),
+  createSkillAssessment: (childId: string, input: { assessedOn?: string; specialistId?: string; note?: string; scores: Array<{ skillId: string; score: number }> }) => authenticated<SkillAssessment>(`/api/v1/children/${childId}/skill-assessments`, { method: "POST", body: input }),
   deleteSkillAssessment: (childId: string, id: string) => authenticated<void>(`/api/v1/children/${childId}/skill-assessments/${id}`, { method: "DELETE" }),
   replaceSkillGoals: (childId: string, skillIds: string[]) => authenticated<SkillGoal[]>(`/api/v1/children/${childId}/skill-goals`, { method: "PUT", body: { skillIds } }),
   listLessons: (filters?: { childId?: string; specialistId?: string; status?: LessonStatus }) => {

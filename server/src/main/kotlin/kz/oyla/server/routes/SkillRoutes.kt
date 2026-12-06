@@ -32,6 +32,7 @@ fun Route.skillRoutes(saas: SaasService, skills: SkillService) {
         }
 
         get("/api/v1/children/{childId}/skills") { call.respond(skills.profile(call.skillContext(saas), call.skillUuid("childId"))) }
+        post("/api/v1/children/{childId}/skills/sync-crm") { call.respond(skills.syncFromCrm(call.skillContext(saas), call.skillUuid("childId"))) }
         get("/api/v1/children/{childId}/skill-assessments") { call.respond(skills.assessments(call.skillContext(saas), call.skillUuid("childId"))) }
         post("/api/v1/children/{childId}/skill-assessments") {
             val context = call.skillContext(saas)

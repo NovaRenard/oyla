@@ -14,6 +14,12 @@ import kz.oyla.server.integration.ExternalCrmClient
 import kz.oyla.server.integration.ExternalCrmResult
 import kz.oyla.server.integration.IntegrationConfig
 import kz.oyla.server.model.ChildStatus
+import kz.oyla.server.model.CrmChildAblls
+import kz.oyla.server.model.CrmSkillScore
+import kz.oyla.server.model.SkillAssessmentSource
+import kz.oyla.server.model.dto.ChildSkillProfileDto
+import kz.oyla.server.model.dto.CrmSkillSyncDto
+import kz.oyla.server.model.dto.CrmSkillSyncStatus
 import kz.oyla.server.model.ExternalCrmChild
 import kz.oyla.server.model.MembershipRole
 import kz.oyla.server.model.MembershipStatus
@@ -78,6 +84,36 @@ class ExternalIntegrationRoutesTest {
         assertEquals(1, json.decodeFromString<CrmSyncResponse>(client.post("/api/v1/integrations/crm/sync") { bearer(a.accessToken) }.bodyAsText()).restored)
     }
 
+    @Test fun `ABLLS scores of a CRM child are copied in as one CRM assessment`() = withServer { _, _, crm ->
+        val owner = register("A", "ablls@example.com"); connect(owner.accessToken)
+        client.post("/api/v1/integrations/crm/import-children") { bearer(owner.accessToken); jsonBody("""{"externalIds":["external-1"]}""") }
+        val child = json.decodeFromString<List<ChildDto>>(client.get("/api/v1/children") { bearer(owner.accessToken) }.bodyAsText()).single()
+        fun profile(body: String) = json.decodeFromString<ChildSkillProfileDto>(body)
+        suspend fun sync() = client.post("/api/v1/children/${child.id}/skills/sync-crm") { bearer(owner.accessToken) }
+        assertTrue(profile(client.get("/api/v1/children/${child.id}/skills") { bearer(owner.accessToken) }.bodyAsText()).crmLinked)
+
+        val first = json.decodeFromString<CrmSkillSyncDto>(sync().bodyAsText())
+        assertEquals(CrmSkillSyncStatus.UPDATED, first.status); assertEquals(2, first.imported); assertEquals(1, first.skipped)
+        val map = profile(client.get("/api/v1/children/${child.id}/skills") { bearer(owner.accessToken) }.bodyAsText())
+        val skill = map.categories.flatMap { it.skills }.single { it.code == "1272" }
+        assertEquals(3, skill.score); assertEquals(SkillAssessmentSource.CRM, skill.source); assertEquals("2026-02-01", skill.assessedOn)
+        assertEquals(SkillAssessmentSource.CRM, map.lastAssessment?.source)
+        assertEquals(CrmSkillSyncStatus.UNCHANGED, json.decodeFromString<CrmSkillSyncDto>(sync().bodyAsText()).status)
+
+        crm.ablls = crm.ablls!!.copy(draftUpdatedAt = Instant.parse("2026-02-03T10:00:00Z"), scores = listOf(CrmSkillScore(1272, 4, true, null)))
+        assertEquals(CrmSkillSyncStatus.UPDATED, json.decodeFromString<CrmSkillSyncDto>(sync().bodyAsText()).status)
+        val history = client.get("/api/v1/children/${child.id}/skill-assessments") { bearer(owner.accessToken) }.bodyAsText()
+        assertEquals("the previous CRM copy is replaced", 1, Regex("\"source\":\"CRM\"").findAll(history).count())
+        val updated = profile(client.get("/api/v1/children/${child.id}/skills") { bearer(owner.accessToken) }.bodyAsText()).categories.flatMap { it.skills }.single { it.code == "1272" }
+        assertEquals(4, updated.score)
+        assertEquals("dated by the CRM's last change, not the draft's own date", "2026-02-03", updated.assessedOn)
+
+        val local = json.decodeFromString<ChildDto>(client.post("/api/v1/children") { bearer(owner.accessToken); jsonBody("""{"firstName":"Локальный"}""") }.bodyAsText())
+        assertEquals(HttpStatusCode.Conflict, client.post("/api/v1/children/${local.id}/skills/sync-crm") { bearer(owner.accessToken) }.status)
+        crm.ablls = null
+        assertEquals(HttpStatusCode.Conflict, sync().status)
+    }
+
     @Test fun `connection failures do not replace existing credential and disconnect retains child`() = withServer { _, _, crm ->
         val owner = register("A", "owner@example.com"); connect(owner.accessToken)
         val initial = client.get("/api/v1/integrations/crm") { bearer(owner.accessToken) }.bodyAsText()
@@ -125,6 +161,11 @@ class ExternalIntegrationRoutesTest {
             invalidChildren -> ExternalCrmResult.Failure(CrmConnectionTestStatus.INVALID_RESPONSE)
             else -> ExternalCrmResult.Success(children, 200, 1)
         }
+        var ablls: CrmChildAblls? = CrmChildAblls("completed-1", java.time.LocalDate.parse("2026-01-10"), "draft-1", java.time.LocalDate.parse("2026-02-01"), Instant.parse("2026-02-01T10:00:00Z"),
+            listOf(CrmSkillScore(1272, 3, false, null), CrmSkillScore(1404, 4, true, null), CrmSkillScore(99_999, 2, false, null)))
+        override suspend fun childAblls(baseUrl: String, apiKey: String, externalChildId: String): ExternalCrmResult<CrmChildAblls?> =
+            if (apiKey != "api-key-a") ExternalCrmResult.Failure(CrmConnectionTestStatus.AUTH_FAILED)
+            else ExternalCrmResult.Success(ablls?.takeIf { externalChildId == "external-1" }, 200, 1)
         fun child(firstName: String = "Алихан", status: ChildStatus = ChildStatus.ACTIVE) = ExternalCrmChild("external-1", firstName, "Сарсенов", java.time.LocalDate.parse("2019-04-16"), status, Instant.parse("2026-08-12T07:30:00Z"))
     }
     private companion object { const val TestKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" }

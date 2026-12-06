@@ -84,13 +84,13 @@ class DatabaseExternalIntegrationRepository : ExternalIntegrationRepository {
 
     override suspend fun childSource(centerId: UUID, childId: UUID): ImportedChildSource? = database {
         connection.prepareStatement(
-            """SELECT i.id AS integration_id, i.name AS integration_name, i.status AS integration_status, l.last_synced_at
+            """SELECT i.id AS integration_id, l.external_id, i.name AS integration_name, i.status AS integration_status, l.last_synced_at
                FROM external_entity_links l JOIN external_integrations i ON i.id = l.integration_id
                WHERE l.center_id = ? AND l.local_entity_id = ? AND l.entity_type = 'CHILD'
                ORDER BY i.updated_at DESC LIMIT 1"""
         ).use { statement ->
             statement.setObject(1, centerId); statement.setObject(2, childId); statement.executeQuery().use { result ->
-                if (!result.next()) null else ImportedChildSource(result.getObject("integration_id", UUID::class.java), result.getString("integration_name"), ExternalIntegrationStatus.valueOf(result.getString("integration_status")), result.getTimestamp("last_synced_at")?.toInstant())
+                if (!result.next()) null else ImportedChildSource(result.getObject("integration_id", UUID::class.java), result.getString("external_id"), result.getString("integration_name"), ExternalIntegrationStatus.valueOf(result.getString("integration_status")), result.getTimestamp("last_synced_at")?.toInstant())
             }
         }
     }

@@ -13,6 +13,7 @@ import kz.oyla.server.integration.OutboundUrlException
 import kz.oyla.server.integration.OutboundUrlPolicy
 import kz.oyla.server.model.AuditActorType
 import kz.oyla.server.model.AuditLogRecord
+import kz.oyla.server.model.CrmChildAblls
 import kz.oyla.server.model.ExternalCrmChild
 import kz.oyla.server.model.ExternalIntegrationRecord
 import kz.oyla.server.model.ExternalIntegrationStatus
@@ -42,7 +43,7 @@ class ExternalIntegrationService(
     private val urlPolicy: OutboundUrlPolicy,
     private val limiter: IntegrationRateLimiter = IntegrationRateLimiter(),
     private val clock: Clock = Clock.systemUTC()
-) {
+) : CrmSkillSource {
     private val log = LoggerFactory.getLogger(ExternalIntegrationService::class.java)
 
     suspend fun getCrmIntegration(userId: UUID, centerId: UUID?): CrmIntegrationDto? {
@@ -148,6 +149,25 @@ class ExternalIntegrationService(
         ChildDataSourceDto("CRM", it.integrationStatus, it.lastSyncedAt?.toString(), it.integrationStatus == ExternalIntegrationStatus.ACTIVE)
     }
     suspend fun isCrmManagedChild(centerId: UUID, childId: UUID): Boolean = repository.isCrmManagedChild(centerId, childId)
+
+    override suspend fun isLinked(centerId: UUID, childId: UUID): Boolean = repository.isCrmManagedChild(centerId, childId)
+
+    /** Any centre member may pull a CRM child's ABLLS scores: it reads that one child only. */
+    override suspend fun childAblls(centerId: UUID, childId: UUID): CrmChildAblls {
+        val integration = activeIntegration(centerId)
+        val source = repository.childSource(centerId, childId)?.takeIf { it.integrationId == integration.id } ?: throw ApiException.conflict("Ребёнок не связан с CRM")
+        rateLimit(centerId, "ablls", 30)
+        return when (val result = client.childAblls(integration.baseUrl, decrypt(integration), source.externalId)) {
+            is ExternalCrmResult.Success -> {
+                log.info("CRM ABLLS request centerId={} integrationId={} httpStatus={} durationMs={} scores={}", centerId, integration.id, result.httpStatus, result.durationMillis, result.value?.scores?.size)
+                result.value ?: throw ApiException.conflict("В CRM у ребёнка нет оценок ABLLS: он не передан в Ойлу или ABLLS выключен")
+            }
+            is ExternalCrmResult.Failure -> {
+                log.warn("CRM ABLLS request failed centerId={} integrationId={} result={}", centerId, integration.id, result.status)
+                throw ApiException.crmConnectionFailed(result.status.name)
+            }
+        }
+    }
     suspend fun clearCrmArchiveOrigin(centerId: UUID, childId: UUID, now: Instant) = repository.clearCrmArchiveOrigin(centerId, childId, now)
 
     private suspend fun managementContext(userId: UUID, centerId: UUID?) = saas.requireCenterContext(userId, centerId, ManagementRoles)

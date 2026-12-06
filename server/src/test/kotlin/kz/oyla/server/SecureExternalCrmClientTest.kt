@@ -86,6 +86,32 @@ class SecureExternalCrmClientTest {
         } finally { server.stop(0); target.stop(0) }
     }
 
+    @Test fun `ABLLS state and children without a surname are read, a bad score rejects the whole answer`() = runBlocking {
+        val server = startServer { exchange ->
+            val path = exchange.requestURI.rawPath
+            when {
+                path.endsWith("/v1/children") -> exchange.respond(200, """[{"id":"e1","firstName":"Алихан","lastName":"","birthDate":"2019-04-16","status":"ACTIVE","updatedAt":"2026-08-12T07:30:00Z"},
+                    {"id":"e2","firstName":"Мира","birthDate":"2020-01-02","status":"ACTIVE","updatedAt":"2026-08-12T07:30:00Z"}]""")
+                path.endsWith("/children/c%201/ablls") -> exchange.respond(200, """{"childId":"c 1","completedAssessment":{"id":"a1","date":"2026-11-01"},"draftAssessment":{"id":"d1","date":"2026-12-01","updatedAt":"2026-12-05T10:00:00Z"},
+                    "scores":[{"skillId":508,"score":3,"source":"crm","scoredAt":"2026-11-01T09:00:00Z"},{"skillId":553,"score":2,"source":"oyla","scoredAt":"2026-12-05T10:00:00Z"}]}""")
+                path.endsWith("/children/bad/ablls") -> exchange.respond(200, """{"scores":[{"skillId":508,"score":3},{"skillId":553,"score":5}]}""")
+                path.endsWith("/children/dup/ablls") -> exchange.respond(200, """{"scores":[{"skillId":508,"score":3},{"skillId":508,"score":1}]}""")
+                else -> exchange.respond(404, "{}")
+            }
+        }
+        try {
+            val base = "http://localhost:${server.address.port}"; val client = SecureExternalCrmClient(OutboundUrlPolicy(false, true), maxAttempts = 1)
+            val children = (client.listChildren(base, "key-1") as ExternalCrmResult.Success).value
+            assertEquals(listOf(null, null), children.map { it.lastName })
+            val state = checkNotNull((client.childAblls(base, "key-1", "c 1") as ExternalCrmResult.Success).value)
+            assertEquals("a1", state.completedAssessmentId); assertEquals(java.time.LocalDate.parse("2026-12-01"), state.draftOn)
+            assertEquals(listOf(508 to 3, 553 to 2), state.scores.map { it.skillId to it.score }); assertEquals(listOf(false, true), state.scores.map { it.fromOyla })
+            assertEquals(null, (client.childAblls(base, "key-1", "unknown") as ExternalCrmResult.Success).value)
+            assertEquals(CrmConnectionTestStatus.INVALID_RESPONSE, (client.childAblls(base, "key-1", "bad") as ExternalCrmResult.Failure).status)
+            assertEquals(CrmConnectionTestStatus.INVALID_RESPONSE, (client.childAblls(base, "key-1", "dup") as ExternalCrmResult.Failure).status)
+        } finally { server.stop(0) }
+    }
+
     private fun startServer(handler: (HttpExchange) -> Unit): HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply { createContext("/") { handler(it) }; executor = Executors.newCachedThreadPool(); start() }
     private fun HttpExchange.respond(status: Int, body: String) { val bytes = body.toByteArray(); responseHeaders.add("Content-Type", "application/json"); sendResponseHeaders(status, bytes.size.toLong()); responseBody.use { it.write(bytes) } }
     private companion object { const val TestKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="; const val OtherKey = "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=" }

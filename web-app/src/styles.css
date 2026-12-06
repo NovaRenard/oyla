@@ -221,11 +221,6 @@ td.menu-cell { width: 1%; padding-top: .4rem; padding-bottom: .4rem; text-align:
 .skill-picker fieldset { display: grid; gap: .3rem; margin: 0; border: 0; padding: 0; }
 .skill-picker legend { margin-bottom: .3rem; font-weight: 700; }
 .skill-picker label { display: flex; gap: .5rem; align-items: center; font-size: .9rem; }
-.cat-ACADEMIC_READINESS { background: #eef2f8; color: #234a75; }
-.cat-PLAY_SKILLS { background: #fbefd9; color: #7a4d07; }
-.cat-COGNITIVE { background: #f1e4f0; color: #6b2f66; }
-.cat-SENSORY { background: #e6f0ea; color: #1f4d3b; }
-.cat-FINE_MOTOR { background: #fde8e3; color: #8a3a2c; }
 @media (max-width: 1100px) { .skill-layout { grid-template-columns: 1fr; } .category-tiles { grid-template-columns: repeat(3, 1fr); } }
 @media (max-width: 760px) { .skill-category { grid-template-columns: 1fr; } .category-tiles { grid-template-columns: repeat(2, 1fr); } .heading-actions { flex-wrap: wrap; } }
 .modal-wide-xl .assessment-grid { max-height: 44vh; }
@@ -336,3 +331,42 @@ a.list-row:hover { background: #fafaf6; text-decoration: none; }
 }
 .plain-select { height: 42px; border: 1px solid #d6d3c9; border-radius: 11px; background: #fffefa; padding: 0 .8rem; color: #26372f; }
 .toolbar .heading-actions .search input { min-width: 240px; }
+
+/* ABLLS map: 14 domains, scores 0–4 */
+.cat-ABLLS_01 { background: #fde8e3; color: #8a3a2c; }
+.cat-ABLLS_02 { background: #fbefd9; color: #7a4d07; }
+.cat-ABLLS_03 { background: #f6e7d3; color: #7a4a1c; }
+.cat-ABLLS_04 { background: #eef2f8; color: #234a75; }
+.cat-ABLLS_05 { background: #e3eef8; color: #1f5a85; }
+.cat-ABLLS_06 { background: #e6f0ea; color: #1f4d3b; }
+.cat-ABLLS_07 { background: #e2f1ef; color: #1d5b55; }
+.cat-ABLLS_08 { background: #f1e4f0; color: #6b2f66; }
+.cat-ABLLS_09 { background: #ece6f6; color: #4b3a7a; }
+.cat-ABLLS_10 { background: #fbe7ee; color: #86304f; }
+.cat-ABLLS_11 { background: #f7eadf; color: #7d4524; }
+.cat-ABLLS_12 { background: #eef3df; color: #4f6420; }
+.cat-ABLLS_13 { background: #e8eef3; color: #34506a; }
+.cat-ABLLS_14 { background: #efe9e1; color: #5d4a32; }
+.lvl-s0 { background: #ecebe4; color: #5f6b64; }
+.lvl-s1 { background: #dcece2; color: #2f5a47; }
+.lvl-s2 { background: #a9d3bc; color: #1f4d3b; }
+.lvl-s3 { background: #5f9e80; color: #fff; }
+.lvl-s4 { background: #2e6a52; color: #fff; }
+.skill-toolbar { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; margin: .2rem 0 .8rem; }
+.skill-toolbar input[type="search"] { flex: 1 1 220px; min-width: 0; border: 1px solid #d7ddd5; border-radius: 9px; padding: .45rem .7rem; background: #fffefa; }
+.skill-toolbar select { border: 1px solid #d7ddd5; border-radius: 9px; padding: .45rem .5rem; background: #fffefa; }
+.check-inline { display: inline-flex; align-items: center; gap: .35rem; color: #4f5d55; font-size: .85rem; white-space: nowrap; }
+.skill-category { grid-template-columns: 1fr; gap: .6rem; }
+.skill-category-name { width: 100%; border: 0; background: none; padding: 0; text-align: left; color: inherit; cursor: pointer; }
+.skill-category-name > div { flex: 1; }
+.skill-category-name .chevron { color: #8a958e; font-size: .9rem; }
+.skill-bar { display: flex; height: 5px; max-width: 320px; margin-top: .3rem; overflow: hidden; border-radius: 3px; background: #f1f0ea; }
+.skill-bar i { display: block; height: 100%; }
+.skill-subdomains { display: grid; gap: .7rem; padding-left: 2.6rem; }
+.skill-subdomain small { display: block; margin-bottom: .3rem; color: #758178; font-size: .78rem; }
+.skill-cell.offline { opacity: .55; }
+.skill-tag.chosen { border: 0; background: #fbefd9; color: #7a4d07; cursor: pointer; }
+.skill-picker label small { margin-left: auto; font-size: .75rem; }
+.score-switch button { min-width: 2.3rem !important; }
+.score-switch button:not(.on) { background: #fffefa !important; color: #5f6b64 !important; }
+.score-switch button.on { font-weight: 800; }

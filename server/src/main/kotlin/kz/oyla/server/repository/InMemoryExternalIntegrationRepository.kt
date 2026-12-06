@@ -48,7 +48,7 @@ class InMemoryExternalIntegrationRepository(private val childrenRepository: Saas
     override suspend fun childSource(centerId: UUID, childId: UUID): ImportedChildSource? = mutex.withLock {
         val link = links.values.firstOrNull { it.centerId == centerId && it.localEntityId == childId } ?: return@withLock null
         val integration = integrations[link.integrationId] ?: return@withLock null
-        ImportedChildSource(integration.id, integration.name, integration.status, link.lastSyncedAt)
+        ImportedChildSource(integration.id, link.externalId, integration.name, integration.status, link.lastSyncedAt)
     }
     override suspend fun isCrmManagedChild(centerId: UUID, childId: UUID): Boolean = mutex.withLock {
         links.values.any { link -> link.centerId == centerId && link.localEntityId == childId && integrations[link.integrationId]?.status == ExternalIntegrationStatus.ACTIVE }

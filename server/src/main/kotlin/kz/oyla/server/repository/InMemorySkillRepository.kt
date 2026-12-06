@@ -16,6 +16,7 @@ class InMemorySkillRepository(private val content: ContentRepository) : SkillRep
     private val assessments = linkedMapOf<UUID, SkillAssessmentRecord>()
     private val goals = linkedMapOf<UUID, SkillGoalRecord>()
 
+    override suspend fun listDomains() = SystemSkillCatalog.domains
     override suspend fun listSkills(): List<SkillRecord> = SystemSkillCatalog.skills
 
     override suspend fun exerciseSkills(exerciseIds: Collection<UUID>): Map<UUID, List<UUID>> = buildMap {

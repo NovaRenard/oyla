@@ -134,7 +134,7 @@ fun Application.module(
     val content = contentRepository ?: if (repository is InMemorySessionRepository) InMemoryContentRepository() else DatabaseContentRepository()
     val skillStore = skillRepository ?: if (repository is InMemorySessionRepository) InMemorySkillRepository(content) else DatabaseSkillRepository()
     val contentService = ContentService(content, tenants, LocalMediaStorage(), clock, skills = skillStore)
-    val skillService = SkillService(skillStore, tenants, content, clock)
+    val skillService = SkillService(skillStore, tenants, content, clock, crm = integrationService)
     val lessonService = LessonService(tenants, repository, exerciseService, contentService, saasConfig, clock = clock)
     val limiter = activationRateLimiter ?: ActivationRateLimiter(clock)
 

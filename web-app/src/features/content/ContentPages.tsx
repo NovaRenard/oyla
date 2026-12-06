@@ -6,7 +6,7 @@ import { activityTypeLabel, isGameActivity, isCenterGenerated, CENTER_GENERATED_
 import { Failure, PageLoading } from "../dashboard/DashboardPage";
 import { useAuth } from "../../auth/AuthContext";
 import { Dialog } from "../../ui/Menu";
-import { SkillTags, categoryClass, useSkillCatalog } from "../skills/SkillBits";
+import { SkillPicker, SkillTags, categoryClass, useSkillCatalog } from "../skills/SkillBits";
 
 const canEdit = (role?: string | null) => role === "OWNER" || role === "ADMIN" || role === "METHODIST";
 type DraftOption = { id?: string; label: string; imageAssetId?: string; imageUrl?: string; isCorrect: boolean };
@@ -58,7 +58,7 @@ function ExerciseSkillsDialog({ exerciseId, initial, catalog, onClose, onSaved }
   const [selected, setSelected] = useState(initial);
   const save = useMutation({ mutationFn: () => api.replaceExerciseSkills(exerciseId, selected), onSuccess: onSaved });
   return <Dialog title="Навыки упражнения" onClose={onClose} className="modal-wide"><p className="muted">Выбрано {selected.length} из 8.</p>
-    <div className="skill-picker">{catalog.map((category) => <fieldset key={category.code}><legend>{category.letter} · {category.name}</legend>{category.skills.map((skill) => <label key={skill.id}><input type="checkbox" checked={selected.includes(skill.id)} disabled={!selected.includes(skill.id) && selected.length >= 8} onChange={() => setSelected((current) => current.includes(skill.id) ? current.filter((id) => id !== skill.id) : [...current, skill.id])} /><span className={`skill-tag ${categoryClass(category.code)}`}>{skill.code}</span>{skill.title}</label>)}</fieldset>)}</div>
+    <SkillPicker categories={catalog} selected={selected} max={8} onChange={setSelected} />
     {save.error && <p className="form-error">{messageForError(save.error)}</p>}
     <div className="dialog-actions end"><button type="button" className="secondary-button" onClick={onClose}>Отмена</button><button type="button" className="primary-button" disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Сохраняем…" : "Сохранить"}</button></div></Dialog>;
 }

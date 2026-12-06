@@ -282,27 +282,30 @@ describe("children", () => {
     expect(deleted).toBe(false);
   });
 
-  it("shows the skill map with goals and lets a specialist assess", async () => {
-    const skill = (id: string, code: string, title: string, level?: string, isGoal = false) => ({ id, code, title, level, isGoal, practice: { attempts: 4, correct: 3 } });
-    const profile = { childId: "k1", practiceSince: "2026-11-04T00:00:00Z", lastAssessment: { id: "a1", assessedOn: "2026-11-20", scoredCount: 2, createdAt: "2026-11-20T00:00:00Z", specialistName: "А. Серикова" },
-      categories: [{ code: "COGNITIVE", letter: "Л", name: "Логические и познавательные процессы", total: 2, acquired: 1, prompted: 0, acquiredDelta: 1, skills: [skill("s1", "Л1", "Соотносит одинаковые предметы", "ACQUIRED"), skill("s4", "Л4", "Находит лишнее", undefined, true)] }],
-      goals: [{ id: "g1", skillId: "s4", code: "Л4", title: "Находит лишнее", category: "COGNITIVE", status: "ACTIVE", createdAt: "2026-11-20T00:00:00Z" }] };
-    let posted: unknown;
+  it("shows the ABLLS map with goals, pulls CRM scores and saves only changed scores", async () => {
+    const skill = (id: string, code: string, title: string, score?: number, isGoal = false) => ({ id, code, title, subdomain: "Логическое мышление", maxScore: 4, tablet: "FULL", score, isGoal, practice: { attempts: 4, correct: 3 } });
+    const profile = { childId: "k1", practiceSince: "2026-11-04T00:00:00Z", crmLinked: true, lastAssessment: { id: "a1", assessedOn: "2026-11-20", scoredCount: 2, createdAt: "2026-11-20T00:00:00Z", specialistName: "А. Серикова" },
+      categories: [{ code: "ABLLS_13", letter: "13", name: "Академическая готовность", total: 2, scored: 1, acquired: 1, prompted: 0, acquiredDelta: 1, skills: [skill("s1", "1267", "Находит пару предметов", 4), skill("s4", "1272", "Определяет лишний предмет", undefined, true)] }],
+      goals: [{ id: "g1", skillId: "s4", code: "1272", title: "Определяет лишний предмет", category: "ABLLS_13", status: "ACTIVE", createdAt: "2026-11-20T00:00:00Z" }] };
+    let posted: unknown; let synced = false;
     vi.stubGlobal("fetch", withAuth((url, init) => {
       if (url.endsWith("/skill-assessments") && init?.method === "POST") { posted = JSON.parse(String(init.body)); return json({ summary: profile.lastAssessment, scores: [] }, 201); }
+      if (url.endsWith("/skills/sync-crm") && init?.method === "POST") { synced = true; return json({ status: "UPDATED", imported: 12, skipped: 0 }); }
       if (url.endsWith("/children/k1")) return json({ ...child, status: "ACTIVE" });
       if (url.endsWith("/children/k1/skills")) return json(profile);
       return undefined;
     }));
     renderAt("/children/k1", <Route path="/children/:childId" element={<ChildDetailsPage />} />);
-    expect(await screen.findByText("Карта навыков")).toBeInTheDocument();
-    expect(screen.getByText("Л4", { selector: ".skill-cell" })).toHaveClass("goal");
+    expect(await screen.findByText("Карта навыков ABLLS")).toBeInTheDocument();
+    expect(screen.getByText("1272", { selector: ".skill-cell" })).toHaveClass("goal");
+    expect(screen.getByText("1267", { selector: ".skill-cell" })).toHaveClass("lvl-s4");
     expect(screen.getByText(/3 из 4 верно/)).toBeInTheDocument();
-    expect(screen.queryByText("Последние занятия")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Обновить из CRM" }));
+    await waitFor(() => expect(synced).toBe(true));
     fireEvent.click(screen.getByRole("button", { name: "Провести оценку" }));
-    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Находит лишнее" })).getByRole("radio", { name: "С подсказкой" }));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Определяет лишний предмет" })).getByRole("radio", { name: "2" }));
     fireEvent.click(screen.getByRole("button", { name: "Сохранить оценку" }));
-    await waitFor(() => expect(posted).toMatchObject({ scores: [{ skillId: "s1", level: "ACQUIRED" }, { skillId: "s4", level: "PROMPTED" }] }));
+    await waitFor(() => expect(posted).toMatchObject({ scores: [{ skillId: "s4", score: 2 }] }));
   });
 });
 
