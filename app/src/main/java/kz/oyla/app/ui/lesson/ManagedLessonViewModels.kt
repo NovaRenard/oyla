@@ -28,11 +28,17 @@ import kz.oyla.app.data.local.LastSpecialistStorage
 
 enum class LessonTab { READY, BUILD }
 
-/** What the right side of the specialist home shows for the chosen child. */
-enum class HubPane { SKILLS, BUILD, PACKS }
+/** The specialist's screens: all children, one child's cabinet, the lesson builder and the packs. */
+enum class HubPane { HOME, CHILD, BUILD, PACKS }
+
+/** Quick filters of the children list on the specialist's home. */
+enum class ChildFilter { ALL, GOALS, UNSCORED, IDLE }
 
 /** Packs filter: all, saved by this specialist, saved for this child's name, the centre's, Oyla's. */
 enum class PackFilter { ALL, MINE, CENTER, OYLA }
+
+/** 0 for skills in progress, 1 for not yet started, 2 for learned: what the builder offers first. */
+internal fun skillRank(score: Int?) = when { score == null || score == 0 -> 1; score >= 4 -> 2; else -> 0 }
 
 /** One line of the lesson the specialist builds: an exercise repeated [count] times at [level]. */
 data class BuiltItem(val game: DeviceGame, val count: Int = 1, val level: Int? = game.level)
@@ -65,7 +71,10 @@ data class ManagedLessonLaunchState(
     val errorMessage: String? = null,
     val createdLesson: DeviceLessonResponse? = null,
     val recoveredLesson: DeviceLessonResponse? = null,
-    val pane: HubPane = HubPane.SKILLS,
+    val pane: HubPane = HubPane.HOME,
+    val childFilter: ChildFilter = ChildFilter.ALL,
+    /** Skills the builder looks for games for; picked from the chosen domains. */
+    val pickedSkills: Set<String> = emptySet(),
     /** Mini flowers by child id; empty on servers without the skill map. */
     val flowers: Map<String, kz.oyla.app.data.remote.dto.ChildFlower> = emptyMap(),
     /** Full skill maps by child id, loaded when a child is picked. */
@@ -84,12 +93,21 @@ data class ManagedLessonLaunchState(
     /** Skill id → domain code, from the chosen child's map (the same map for every child). */
     val skillDomains: Map<String, String> get() = (profile ?: profiles.values.firstOrNull())?.categories
         ?.flatMap { c -> c.skills.map { it.id to c.code } }?.toMap().orEmpty()
-    /** Games that train a skill of one of [buildDomains]; all games while no domain is chosen. */
+    /**
+     * Games for the picked skills, those training more of them first; without picked skills the games of
+     * [buildDomains]; all games while nothing is chosen.
+     */
     val visibleGames: List<DeviceGame> get() {
+        if (pickedSkills.isNotEmpty()) return games.filter { g -> g.skillIds.any(pickedSkills::contains) }
+            .sortedByDescending { g -> g.skillIds.count(pickedSkills::contains) }
         if (buildDomains.isEmpty()) return games
         val domains = skillDomains
         return games.filter { game -> game.skillIds.any { domains[it] in buildDomains } }
     }
+    /** Skills of [buildDomains] the tablet can train, goals first: the builder's checklist. */
+    val buildSkills: List<kz.oyla.app.data.remote.dto.ChildSkill> get() = profile?.categories.orEmpty()
+        .filter { it.code in buildDomains }.flatMap { it.skills }.filter { it.tablet != "NONE" }
+        .sortedWith(compareByDescending<kz.oyla.app.data.remote.dto.ChildSkill> { it.isGoal }.thenBy { skillRank(it.score) }.thenBy { it.code.toIntOrNull() ?: Int.MAX_VALUE })
     /** Domains the queue's games train, for the coverage strip. */
     val queueDomains: Set<String> get() { val d = skillDomains; return queue.flatMap { it.game.skillIds.mapNotNull(d::get) }.toSet() }
     val editingTemplate get() = editingTemplateId?.let { id -> templates.firstOrNull { it.id == id } }
@@ -108,9 +126,21 @@ data class ManagedLessonLaunchState(
     val template get() = templates.firstOrNull { it.id == lessonTemplateId }
     val builderAvailable get() = games.isNotEmpty()
     val queueTotal get() = queue.sumOf { it.count }
-    val visibleChildren get() = childQuery.trim().takeIf { it.isNotEmpty() }?.let { q ->
-        children.filter { "${it.firstName} ${it.lastName.orEmpty()}".contains(q, ignoreCase = true) }
-    } ?: children
+    val visibleChildren: List<DeviceCatalogChild> get() {
+        val q = childQuery.trim()
+        val weekAgo = java.time.LocalDate.now().minusDays(7)
+        return children.filter { c -> q.isEmpty() || "${c.firstName} ${c.lastName.orEmpty()}".contains(q, ignoreCase = true) }
+            .filter { c ->
+                when (childFilter) {
+                    ChildFilter.ALL -> true
+                    ChildFilter.GOALS -> (flowers[c.id]?.goals ?: 0) > 0
+                    ChildFilter.UNSCORED -> (flowers[c.id]?.scored ?: 0) == 0
+                    ChildFilter.IDLE -> lastLessons[c.id]?.startedAt?.let { runCatching { java.time.LocalDate.parse(it.take(10)).isBefore(weekAgo) }.getOrDefault(true) } ?: true
+                }
+            }
+            .sortedBy { "${it.firstName} ${it.lastName.orEmpty()}".lowercase() }
+    }
+    fun childCount(filter: ChildFilter) = copy(childFilter = filter, childQuery = "").visibleChildren.size
     val goalPlan get() = childId?.let(goalPlans::get)?.takeIf { it.goals.isNotEmpty() }
     /** The plan can fill the builder only with exercises this tablet knows from the game catalog. */
     val goalItems get() = goalPlan?.items.orEmpty().mapNotNull { item -> games.firstOrNull { it.id == item.exerciseId }?.let { BuiltItem(it, item.count, item.level ?: it.level) } }
@@ -170,7 +200,13 @@ class ManagedLessonLaunchViewModel(
         viewModelScope.launch { lastSpecialists.saveLastSpecialistId(id) }
     }
     fun selectChild(id: String) {
-        _uiState.value = _uiState.value.copy(childId = id, errorMessage = null, openDomain = null)
+        val same = _uiState.value.childId == id
+        _uiState.value = _uiState.value.copy(childId = id, errorMessage = null, pane = HubPane.CHILD,
+            openDomain = if (same) _uiState.value.openDomain else null,
+            pickedSkills = if (same) _uiState.value.pickedSkills else emptySet(),
+            buildDomains = if (same) _uiState.value.buildDomains else emptySet(),
+            queue = if (same) _uiState.value.queue else emptyList(), queueBase = if (same) _uiState.value.queueBase else null,
+            queueName = if (same) _uiState.value.queueName else null, editingTemplateId = if (same) _uiState.value.editingTemplateId else null)
         loadGoalPlan(id); loadProfile(id)
     }
 
@@ -199,18 +235,49 @@ class ManagedLessonLaunchViewModel(
 
     fun setPane(pane: HubPane) {
         _uiState.value = _uiState.value.copy(pane = pane, errorMessage = null, savedMessage = null,
-            tab = if (pane == HubPane.BUILD) LessonTab.BUILD else _uiState.value.tab)
+            tab = when (pane) { HubPane.BUILD -> LessonTab.BUILD; HubPane.PACKS -> LessonTab.READY; else -> _uiState.value.tab })
     }
     fun openDomain(code: String?) { _uiState.value = _uiState.value.copy(openDomain = code) }
     fun setTabletOnly(value: Boolean) { _uiState.value = _uiState.value.copy(tabletOnly = value) }
     fun setPackFilter(filter: PackFilter) { _uiState.value = _uiState.value.copy(packFilter = filter) }
+    fun setChildFilter(filter: ChildFilter) { _uiState.value = _uiState.value.copy(childFilter = filter) }
     fun toggleBuildDomain(code: String) {
         val current = _uiState.value.buildDomains
-        _uiState.value = _uiState.value.copy(buildDomains = if (code in current) current - code else current + code)
+        withDomains(if (code in current) current - code else current + code)
     }
     /** «День логики» and the like: the domains at once, and the builder opens. */
     fun applyPreset(domains: Set<String>) {
-        _uiState.value = _uiState.value.copy(buildDomains = domains, pane = HubPane.BUILD, tab = LessonTab.BUILD, errorMessage = null, savedMessage = null)
+        withDomains(domains)
+        _uiState.value = _uiState.value.copy(pane = HubPane.BUILD, tab = LessonTab.BUILD, errorMessage = null, savedMessage = null)
+    }
+    /** New domains keep the skills still in them and pick a few to start with: goals, then those half-learned. */
+    private fun withDomains(domains: Set<String>) {
+        val state = _uiState.value.copy(buildDomains = domains)
+        val available = state.buildSkills
+        val kept = state.pickedSkills.filter { id -> available.any { it.id == id } }.toSet()
+        val added = domains - _uiState.value.buildDomains
+        val fresh = available.filter { state.skillDomains[it.id] in added }.filter { it.isGoal || (it.score ?: 0) < 4 }.take(6).map { it.id }
+        _uiState.value = state.copy(pickedSkills = kept + fresh)
+    }
+    /** Ticking a skill (in the profile or the builder) also brings its domain into the builder. */
+    fun togglePickedSkill(id: String) {
+        val state = _uiState.value
+        val picked = if (id in state.pickedSkills) state.pickedSkills - id else state.pickedSkills + id
+        val domain = state.skillDomains[id]
+        _uiState.value = state.copy(pickedSkills = picked, buildDomains = if (domain != null && id !in state.pickedSkills) state.buildDomains + domain else state.buildDomains)
+    }
+    /** «Собрать занятие» from the profile: the open domain joins the builder with its weak skills ticked. */
+    fun openGames(openDomain: String?) {
+        val state = _uiState.value
+        if (openDomain != null && openDomain !in state.buildDomains) withDomains(state.buildDomains + openDomain)
+        _uiState.value = _uiState.value.copy(pane = HubPane.BUILD, tab = LessonTab.BUILD, errorMessage = null, savedMessage = null)
+    }
+    /** The level a game should start at for the picked skills it trains: by the weakest score. */
+    fun suggestedLevel(game: DeviceGame): Int {
+        val state = _uiState.value
+        val scores = state.profile?.categories.orEmpty().flatMap { it.skills }.filter { it.id in game.skillIds && it.id in state.pickedSkills }.map { it.score ?: 0 }
+        val min = scores.minOrNull() ?: return game.level ?: 1
+        return when { min <= 1 -> 1; min <= 3 -> 2; else -> 3 }
     }
     /** From the skills pane: build a lesson for the open domain. */
     fun buildForDomain(code: String) = applyPreset(setOf(code))
@@ -278,7 +345,7 @@ class ManagedLessonLaunchViewModel(
     fun setTab(tab: LessonTab) { _uiState.value = _uiState.value.copy(tab = tab, errorMessage = null, savedMessage = null) }
     fun setChildQuery(query: String) { _uiState.value = _uiState.value.copy(childQuery = query.take(40)) }
 
-    fun addGame(game: DeviceGame) = editQueue { it + BuiltItem(game) }
+    fun addGame(game: DeviceGame) = editQueue { it + BuiltItem(game, level = if (game.generated) suggestedLevel(game) else game.level) }
     fun changeCount(index: Int, delta: Int) = editQueue { queue ->
         val item = queue.getOrNull(index) ?: return@editQueue queue
         val count = item.count + delta
