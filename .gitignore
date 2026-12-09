@@ -30,3 +30,6 @@ local.properties
 
 # Release signing key (back it up! needed for every update and Google Play)
 /.signing/
+
+# Release signing key (kept outside git)
+.signing/

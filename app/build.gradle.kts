@@ -24,8 +24,8 @@ android {
         applicationId = "kz.oyla.app"
         minSdk = 28
         targetSdk = 36
-        versionCode = 9
-        versionName = "2.4.2"
+        versionCode = 10
+        versionName = "2.4.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -59,8 +59,8 @@ android {
         }
         release {
             if (releaseStoreFile != null) signingConfig = signingConfigs.getByName("release")
-            buildConfigField("String", "API_BASE_URL", "\"https://oyla.saadsarbas.tech\"")
-            buildConfigField("String", "WS_BASE_URL", "\"wss://oyla.saadsarbas.tech\"")
+            buildConfigField("String", "API_BASE_URL", "\"https://oyla.saadsarbas.com\"")
+            buildConfigField("String", "WS_BASE_URL", "\"wss://oyla.saadsarbas.com\"")
             optimization {
                 enable = false
             }

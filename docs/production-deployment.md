@@ -23,7 +23,7 @@ openssl rand -base64 48   # OYLA_SECRET_PEPPER
 openssl rand -base64 32   # INTEGRATION_CREDENTIAL_ENCRYPTION_KEY
 ```
 
-`JWT_SECRET`, `OYLA_SECRET_PEPPER`, `INTEGRATION_CREDENTIAL_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_USER`, `OYLA_DOMAIN`, token TTLs and `BCRYPT_LOG_ROUNDS` are required. `INTEGRATION_CREDENTIAL_ENCRYPTION_KEY` is an independent base64-encoded AES-256 key used only to encrypt external CRM credentials; never reuse JWT or pepper material. Set `OYLA_DOMAIN=oyla.saadsarbas.tech`; Caddy's automatic HTTPS works without a configured contact email. Keep `OYLA_COOKIE_SECURE=true` and `ALLOW_PUBLIC_REGISTRATION=false`.
+`JWT_SECRET`, `OYLA_SECRET_PEPPER`, `INTEGRATION_CREDENTIAL_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_USER`, `OYLA_DOMAIN`, token TTLs and `BCRYPT_LOG_ROUNDS` are required. `INTEGRATION_CREDENTIAL_ENCRYPTION_KEY` is an independent base64-encoded AES-256 key used only to encrypt external CRM credentials; never reuse JWT or pepper material. Set `OYLA_DOMAIN=oyla.saadsarbas.com`; Caddy's automatic HTTPS works without a configured contact email. Keep `OYLA_COOKIE_SECURE=true` and `ALLOW_PUBLIC_REGISTRATION=false`.
 
 ## 2. Validate and start
 
@@ -40,7 +40,7 @@ On first boot Flyway runs before Ktor becomes healthy. Verify `https://<OYLA_DOM
 
 ### Shared Cloudflare Tunnel
 
-If the server already uses a host-networked shared Cloudflare Tunnel, do not publish a second Caddy on 80/443. Add a Cloudflared ingress rule for `oyla.saadsarbas.tech` pointing to `http://127.0.0.1:8082`, then use the override on every Compose command:
+If the server already uses a host-networked shared Cloudflare Tunnel, do not publish a second Caddy on 80/443. Add a Cloudflared ingress rule for `oyla.saadsarbas.com` pointing to `http://127.0.0.1:8082`, then use the override on every Compose command:
 
 ```bash
 docker compose -f deploy/docker-compose.prod.yml -f deploy/docker-compose.prod.cloudflared.yml --env-file deploy/.env.prod config
