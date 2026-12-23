@@ -138,6 +138,13 @@ data class AnswerReceivedEvent(
     val helpLevel: kz.oyla.server.model.HelpLevel = kz.oyla.server.model.HelpLevel.SELF
 )
 
+/** How the child tablet should behave for this lesson: less motion and how loud Oylik speaks (0–100). */
+@Serializable
+data class ComfortRequest(val calm: Boolean = false, val voiceVolume: Int = 100)
+
+@Serializable
+data class ComfortEvent(val type: String = "COMFORT", val sessionId: String, val calm: Boolean, val voiceVolume: Int)
+
 /**
  * A prompt from the specialist. GLOW: light up [optionIds] (the answer); REDUCE: take [optionIds] (a wrong card)
  * away; REPEAT: say the task again. The specialist tablet gets it too, with the help level the next answer will carry.

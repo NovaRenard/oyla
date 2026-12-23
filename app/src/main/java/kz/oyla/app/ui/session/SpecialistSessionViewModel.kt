@@ -9,6 +9,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kz.oyla.app.data.remote.OylaWebSocketClient
@@ -51,7 +54,9 @@ data class SpecialistSessionUiState(
     /** After «Отправить»: flower before → after, grown skills and the CRM status. */
     val marksResult: kz.oyla.app.data.remote.dto.LessonMarksResult? = null,
     /** A short line after a prompt or help mark («Подсказка отправлена»). */
-    val helpNotice: String? = null
+    val helpNotice: String? = null,
+    /** Calm mode is on: the preview moves as little as the child's screen. */
+    val calm: Boolean = false
 ) {
     val currentPlanItem get() = plan?.firstOrNull { it.isCurrent }
     /** The first exercise after the current one that has not been done yet. */
@@ -61,7 +66,8 @@ data class SpecialistSessionUiState(
 class SpecialistSessionViewModel(
     private val repository: SessionRepository,
     private val webSocketClient: OylaWebSocketClient,
-    val mediaToken: String? = null
+    val mediaToken: String? = null,
+    private val comfort: kotlinx.coroutines.flow.Flow<kz.oyla.app.data.local.LessonComfort> = kotlinx.coroutines.flow.flowOf(kz.oyla.app.data.local.LessonComfort())
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(SpecialistSessionUiState())
     val uiState = _uiState.asStateFlow()
@@ -517,6 +523,13 @@ class SpecialistSessionViewModel(
     private fun observeSocket(session: SessionDetails) {
         socketJob?.cancel()
         socketJob = viewModelScope.launch {
+            // The server keeps it for the lesson, so a child tablet that joins later gets it too.
+            launch {
+                comfort.combine(_uiState.map { it.socketState }.distinctUntilChanged()) { value, socket -> value to socket }.collect { (value, socket) ->
+                    _uiState.value = _uiState.value.copy(calm = value.calm)
+                    if (socket == SocketConnectionState.CONNECTED) repository.setComfort(session, value)
+                }
+            }
             webSocketClient.observeSession(session.sessionId, session.token).collect { event ->
                 when (event) {
                     is SocketEvent.ConnectionState -> {
@@ -667,8 +680,9 @@ class SpecialistSessionViewModel(
 }
 
 class SpecialistSessionViewModelFactory(
-    private val repository: SessionRepository, private val webSocketClient: OylaWebSocketClient, private val mediaToken: String? = null
+    private val repository: SessionRepository, private val webSocketClient: OylaWebSocketClient, private val mediaToken: String? = null,
+    private val comfort: kotlinx.coroutines.flow.Flow<kz.oyla.app.data.local.LessonComfort>
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
-    override fun <T : ViewModel> create(modelClass: Class<T>): T = SpecialistSessionViewModel(repository, webSocketClient, mediaToken) as T
+    override fun <T : ViewModel> create(modelClass: Class<T>): T = SpecialistSessionViewModel(repository, webSocketClient, mediaToken, comfort) as T
 }

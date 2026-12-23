@@ -40,7 +40,7 @@ fun ExerciseStage(
     onListen: () -> Unit = {},
     board: BoardActions? = null,
     modifier: Modifier = Modifier,
-    calm: Boolean = false
+    calm: Boolean = LocalCalm.current
 ) {
     // «Убрать лишнее»: the cards the specialist took away leave the table on both screens.
     @Suppress("NAME_SHADOWING")

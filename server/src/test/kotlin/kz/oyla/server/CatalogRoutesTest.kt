@@ -103,6 +103,18 @@ class CatalogRoutesTest {
         assertEquals(HttpStatusCode.Forbidden, childDenied.status)
     }
 
+    @Test fun `a child keeps the friend number when others are deleted or added`() = withServer { _ ->
+        val a = register("A", "friends@example.com")
+        val kids = listOf("Амир", "Дана", "Ева").map { createChild(a.accessToken, it) }
+        val tablet = activate(createCode(a.accessToken, "Планшет", DeviceRole.SPECIALIST).activationCode, "friends-specialist")
+        suspend fun numbers() = json.decodeFromString<List<ChildDto>>(client.get("/api/v1/device-data/children") { bearer(tablet.deviceToken) }.bodyAsText())
+            .associate { it.firstName to it.friendNumber }
+        val before = numbers()
+        assertEquals(setOf<Int?>(0, 1, 2), before.values.toSet())
+        assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/children/${kids[0].id}") { bearer(a.accessToken) }.status)
+        assertEquals(before - "Амир", numbers())
+    }
+
     @Test fun `deleted children and specialists disappear from every list`() = withServer { _ ->
         val a = register("A", "delete-people@example.com")
         val active = createChild(a.accessToken, "Активный")

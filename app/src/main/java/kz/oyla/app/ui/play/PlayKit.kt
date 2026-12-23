@@ -96,8 +96,11 @@ class PlayScale(val unit: Float, val calm: Boolean)
 
 val LocalPlay = compositionLocalOf { PlayScale(1f, false) }
 
+/** «Спокойный режим» of the running lesson: every child scene below moves as little as possible. */
+val LocalCalm = compositionLocalOf { false }
+
 @Composable
-fun PlayCanvas(modifier: Modifier = Modifier, calm: Boolean = false, content: @Composable BoxScope.() -> Unit) {
+fun PlayCanvas(modifier: Modifier = Modifier, calm: Boolean = LocalCalm.current, content: @Composable BoxScope.() -> Unit) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val unit = minOf(maxWidth.value / 1280f, maxHeight.value / 800f)
         CompositionLocalProvider(LocalPlay provides PlayScale(unit, calm)) {

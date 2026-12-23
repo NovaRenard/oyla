@@ -137,6 +137,29 @@ class ExerciseRoutesTest {
         assertFalse(rawSnapshot.contains("correctOptionId"))
     }
 
+    @Test fun `comfort settings reach the child tablet at once and again after it reconnects`() = withServer { _ ->
+        val tokens = readySession()
+        suspend fun comfort(token: String, body: String) = client.post("/api/v1/sessions/${tokens.sessionId}/comfort") {
+            header(HttpHeaders.Authorization, "Bearer $token"); contentType(ContentType.Application.Json); setBody(body)
+        }
+        val sockets = createClient { install(WebSockets) }
+        val received = mutableListOf<String>()
+        sockets.webSocket("/ws/sessions/${tokens.sessionId}?token=${tokens.childToken}") {
+            withTimeout(2_000) { incoming.receive() } // STATE_SNAPSHOT
+            assertEquals(HttpStatusCode.OK, comfort(tokens.specialistToken, "{\"calm\":true,\"voiceVolume\":40}").status)
+            received += withTimeout(2_000) { (incoming.receive() as Frame.Text).readText() }
+        }
+        assertEquals(HttpStatusCode.Forbidden, comfort(tokens.childToken, "{\"calm\":false}").status)
+        comfort(tokens.specialistToken, "{\"calm\":true,\"voiceVolume\":400}")
+        sockets.webSocket("/ws/sessions/${tokens.sessionId}?token=${tokens.childToken}") {
+            withTimeout(2_000) { incoming.receive() }
+            received += withTimeout(2_000) { (incoming.receive() as Frame.Text).readText() }
+        }
+        val events = received.map { json.decodeFromString<kz.oyla.server.model.dto.ComfortEvent>(it) }
+        assertEquals(listOf(40, 100), events.map { it.voiceVolume })
+        assertEquals(listOf(true, true), events.map { it.calm }); assertEquals("COMFORT", events.first().type)
+    }
+
     private fun withServer(block: suspend ApplicationTestBuilder.(MutableClock) -> Unit) = testApplication {
         val clock = MutableClock(Instant.parse("2026-08-02T09:00:00Z"))
         application { module(InMemorySessionRepository(), clock) }

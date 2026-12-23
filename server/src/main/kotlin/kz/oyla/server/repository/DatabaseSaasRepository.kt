@@ -307,6 +307,13 @@ class DatabaseSaasRepository : SaasRepository {
         }
     }
 
+    override suspend fun childNumbers(centerId: UUID): Map<UUID, Int> = database {
+        connection.prepareStatement("SELECT id FROM children WHERE center_id = ? ORDER BY created_at, id").use { statement ->
+            statement.setObject(1, centerId)
+            statement.executeQuery().use { result -> buildMap { while (result.next()) put(result.getObject("id", UUID::class.java), size) } }
+        }
+    }
+
     override suspend fun findChild(centerId: UUID, id: UUID): ChildRecord? = database {
         connection.findChild("SELECT * FROM children WHERE center_id = ? AND id = ? AND deleted_at IS NULL") { setObject(1, centerId); setObject(2, id) }
     }

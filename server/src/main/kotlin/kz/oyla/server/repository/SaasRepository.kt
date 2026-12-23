@@ -88,6 +88,8 @@ interface SaasRepository {
 
     suspend fun createChild(record: ChildRecord): ChildRecord
     suspend fun listChildren(centerId: UUID, filter: ChildListFilter): List<ChildRecord>
+    /** 0, 1, 2… in the order the children joined, deleted ones included, so that nobody's number ever moves. */
+    suspend fun childNumbers(centerId: UUID): Map<UUID, Int>
     suspend fun findChild(centerId: UUID, id: UUID): ChildRecord?
     suspend fun updateChild(record: ChildRecord): Boolean
     suspend fun isChildInActiveLesson(childId: UUID): Boolean

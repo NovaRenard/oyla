@@ -18,6 +18,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kz.oyla.app.domain.model.DeviceRole
@@ -41,6 +42,9 @@ data class ActiveSession(
     val connectionCode: String?,
     val specialistName: String? = null
 )
+
+/** How lessons should feel on the child tablet; chosen on the specialist's one and sent with every lesson. */
+data class LessonComfort(val calm: Boolean = false, val voiceVolume: Int = 100)
 
 interface SessionStorage {
     suspend fun getOrCreateDeviceId(): String
@@ -69,6 +73,12 @@ class DevicePreferences(context: Context) : SessionStorage, DeviceIdentityStorag
             role = preferences[RoleKey]?.let(::parseRole),
             hasPin = preferences[PinHashKey] != null
         )
+    }
+
+    val comfortFlow: Flow<LessonComfort> = dataStore.data.map { LessonComfort(it[CalmKey] == 1, it[VoiceVolumeKey] ?: 100) }.distinctUntilChanged()
+
+    suspend fun saveComfort(comfort: LessonComfort) {
+        dataStore.edit { it[CalmKey] = if (comfort.calm) 1 else 0; it[VoiceVolumeKey] = comfort.voiceVolume.coerceIn(0, 100) }
     }
 
     suspend fun saveRole(role: DeviceRole) {
@@ -267,6 +277,8 @@ class DevicePreferences(context: Context) : SessionStorage, DeviceIdentityStorag
         val ActiveSessionRoleKey: Preferences.Key<String> = stringPreferencesKey("active_session_role")
         val ActiveSessionCodeKey: Preferences.Key<String> = stringPreferencesKey("active_session_connection_code")
         val ActiveSessionSpecialistNameKey: Preferences.Key<String> = stringPreferencesKey("active_session_specialist_name")
+        val CalmKey: Preferences.Key<Int> = intPreferencesKey("lesson_calm")
+        val VoiceVolumeKey: Preferences.Key<Int> = intPreferencesKey("lesson_voice_volume")
         val LastSpecialistIdKey: Preferences.Key<String> = stringPreferencesKey("last_specialist_id")
     }
 }

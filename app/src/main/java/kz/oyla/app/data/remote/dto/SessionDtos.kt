@@ -308,8 +308,13 @@ data class SessionWebSocketEvent(
     /** PROMPT events: what the specialist asked for and which cards it touches. */
     val kind: PromptKind? = null,
     val optionIds: List<String> = emptyList(),
-    val reducedOptionIds: List<String>? = null
+    val reducedOptionIds: List<String>? = null,
+    /** COMFORT events: less motion and the loudness of Oylik's voice, chosen by the specialist. */
+    val calm: Boolean? = null,
+    val voiceVolume: Int? = null
 )
+
+@Serializable data class ComfortDto(val calm: Boolean, val voiceVolume: Int)
 
 @Serializable data class WhiteboardClientEvent(
     val type: String,

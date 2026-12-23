@@ -8,7 +8,9 @@ import kz.oyla.app.domain.model.DeviceRole
     val firstName: String,
     val lastName: String? = null,
     val birthDate: String? = null,
-    val status: String
+    val status: String,
+    /** The child's place in the centre; null on older servers. */
+    val friendNumber: Int? = null
 )
 
 @Serializable data class DeviceCatalogSpecialist(

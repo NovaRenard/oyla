@@ -122,6 +122,14 @@ fun Route.sessionRoutes(service: SessionService, exercises: ExerciseService, eve
             eventHub.publishPrompt(authorized.session.id, event)
             call.respond(event)
         }
+        post("/{sessionId}/comfort") {
+            val authorized = service.authorize(call.parameters["sessionId"].orEmpty(), call.bearerToken())
+            if (authorized.role != kz.oyla.server.model.DeviceRole.SPECIALIST) throw ApiException.forbidden()
+            val request = call.receive<kz.oyla.server.model.dto.ComfortRequest>()
+            val event = kz.oyla.server.model.dto.ComfortEvent(sessionId = authorized.session.id.toString(), calm = request.calm, voiceVolume = request.voiceVolume.coerceIn(0, 100))
+            eventHub.publishComfort(authorized.session.id, event)
+            call.respond(event)
+        }
         get("/{sessionId}/exercise/plan") {
             val authorized = service.authorize(call.parameters["sessionId"].orEmpty(), call.bearerToken())
             call.respond(exercises.plan(authorized))

@@ -61,6 +61,7 @@ fun Route.sessionWebSocketRoutes(service: SessionService, exercises: ExerciseSer
                     )
                 )
             )
+            if (authorized.role == kz.oyla.server.model.DeviceRole.CHILD) eventHub.comfortPayload(authorized.session.id)?.let { send(Frame.Text(it)) }
             for (frame in incoming) {
                 if (frame is Frame.Text) {
                     val raw = frame.readText()

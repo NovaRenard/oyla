@@ -148,6 +148,9 @@ class InMemorySaasRepository : SaasRepository {
             .sortedWith(compareBy<ChildRecord> { it.firstName.lowercase() }.thenBy { it.lastName.orEmpty().lowercase() }.thenBy { it.id })
             .toList()
     }
+    override suspend fun childNumbers(centerId: UUID) = synchronized(this) {
+        children.values.filter { it.centerId == centerId }.sortedWith(compareBy<ChildRecord> { it.createdAt }.thenBy { it.id }).withIndex().associate { (i, c) -> c.id to i }
+    }
     override suspend fun findChild(centerId: UUID, id: UUID) = synchronized(this) { children[id]?.takeIf { it.centerId == centerId && id !in deletedIds } }
     override suspend fun updateChild(record: ChildRecord) = synchronized(this) {
         if (children[record.id]?.centerId != record.centerId || record.id in deletedIds) false else { children[record.id] = record; true }

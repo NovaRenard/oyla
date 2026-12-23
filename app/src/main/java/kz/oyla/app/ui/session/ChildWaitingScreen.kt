@@ -36,12 +36,13 @@ fun ChildWaitingScreen(
     }
     BackHandler(enabled = true) { }
     val audio = rememberExerciseAudioPlayer()
+    audio.volume = state.comfort.voiceVolume / 100f
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(700); audio.playPhrase("Привет!") }
-    ChildWelcomeScene(
+    androidx.compose.runtime.CompositionLocalProvider(kz.oyla.app.ui.play.LocalCalm provides state.comfort.calm) { ChildWelcomeScene(
         childName = state.session?.childName,
         connected = state.socketState == SocketConnectionState.CONNECTED,
         onAdult = { showAdultMenu = true }
-    )
+    ) }
     if (showAdultMenu) AdultMenuDialog(
         onDismiss = { showAdultMenu = false },
         onSettings = onOpenSettings,

@@ -16,6 +16,11 @@ class ExerciseAudioPlayer(private val context: Context) {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
+    /** 0…1, how loud Oylik speaks relative to the tablet's own volume. */
+    var volume: Float = 1f
+        set(value) { field = value.coerceIn(0f, 1f); runCatching { mediaPlayer?.setVolume(field, field) } }
+    private val speech get() = android.os.Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume) }
+
     fun play(assetKey: String?, audioUrl: String?, deviceToken: String?, fallbackText: String) {
         val resourceId = assetKey?.let { rawId(it) }?.takeIf { it != 0 } ?: rawId(voiceKey(fallbackText))
         if (resourceId != 0) { playRaw(resourceId); return }
@@ -24,7 +29,7 @@ class ExerciseAudioPlayer(private val context: Context) {
                 mediaPlayer?.release()
                 mediaPlayer = MediaPlayer().also { player ->
                     player.setDataSource(context, Uri.parse(audioUrl), deviceToken?.takeIf { it.isNotBlank() }?.let { mapOf("Authorization" to "Bearer $it") } ?: emptyMap())
-                    player.setOnPreparedListener { it.start() }
+                    player.setOnPreparedListener { it.setVolume(volume, volume); it.start() }
                     player.setOnCompletionListener { it.release(); if (mediaPlayer === it) mediaPlayer = null }
                     player.prepareAsync()
                 }
@@ -34,10 +39,10 @@ class ExerciseAudioPlayer(private val context: Context) {
             ttsReady = status == TextToSpeech.SUCCESS
             if (ttsReady) {
                 tts?.language = Locale("ru", "RU")
-                tts?.speak(fallbackText, TextToSpeech.QUEUE_FLUSH, null, "exercise-instruction")
+                tts?.speak(fallbackText, TextToSpeech.QUEUE_FLUSH, speech, "exercise-instruction")
             }
         }.also { tts = it }
-        if (ttsReady) player.speak(fallbackText, TextToSpeech.QUEUE_FLUSH, null, "exercise-instruction")
+        if (ttsReady) player.speak(fallbackText, TextToSpeech.QUEUE_FLUSH, speech, "exercise-instruction")
     }
 
     /** Plays a recorded Oylik phrase (for example «Молодец!»); stays silent when there is no recording. */
@@ -53,6 +58,7 @@ class ExerciseAudioPlayer(private val context: Context) {
         mediaPlayer?.release()
         mediaPlayer = MediaPlayer.create(context, resourceId)?.also { player ->
             player.setOnCompletionListener { it.release(); if (mediaPlayer === it) mediaPlayer = null }
+            player.setVolume(volume, volume)
             player.start()
         }
     }

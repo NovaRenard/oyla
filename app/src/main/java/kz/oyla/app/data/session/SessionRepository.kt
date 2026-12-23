@@ -184,6 +184,10 @@ class SessionRepository(
     suspend fun setHelp(session: SessionDetails, request: kz.oyla.app.data.remote.dto.SetHelpRequest) =
         api.setHelp(session.sessionId, session.token, request).toPlanResult("Не удалось отметить помощь")
 
+    /** Servers before this feature answer 404: the lesson then simply runs as usual. */
+    suspend fun setComfort(session: SessionDetails, comfort: kz.oyla.app.data.local.LessonComfort) =
+        api.setComfort(session.sessionId, session.token, kz.oyla.app.data.remote.dto.ComfortDto(comfort.calm, comfort.voiceVolume))
+
     suspend fun prompt(session: SessionDetails, request: kz.oyla.app.data.remote.dto.PromptRequest) =
         api.prompt(session.sessionId, session.token, request).toPlanResult("Подсказка не отправлена")
 

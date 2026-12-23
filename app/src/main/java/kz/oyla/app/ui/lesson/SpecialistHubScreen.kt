@@ -15,10 +15,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,17 +34,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
@@ -53,12 +50,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.Tablet
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -72,15 +65,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,15 +81,13 @@ import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.Period
-import java.time.format.DateTimeFormatter
-import java.util.Locale
+import kz.oyla.app.R
 import kz.oyla.app.data.remote.dto.ChildSkill
 import kz.oyla.app.data.remote.dto.ChildSkillCategory
 import kz.oyla.app.data.remote.dto.DeviceCatalogChild
 import kz.oyla.app.data.remote.dto.DeviceGame
 import kz.oyla.app.data.remote.dto.DeviceLessonResponse
 import kz.oyla.app.data.remote.dto.DeviceLessonTemplate
-import kz.oyla.app.ui.play.Mascot
 import kz.oyla.app.ui.skills.SkillFlower
 import kz.oyla.app.ui.theme.Chip
 import kz.oyla.app.ui.theme.Oyla
@@ -113,7 +102,6 @@ import kz.oyla.app.ui.theme.SoftButton
 @Composable
 fun SpecialistHubScreen(
     viewModel: ManagedLessonLaunchViewModel,
-    centerName: String,
     onOpenSettings: () -> Unit,
     onStarted: (DeviceLessonResponse) -> Unit
 ) {
@@ -121,53 +109,33 @@ fun SpecialistHubScreen(
     LaunchedEffect(Unit) { viewModel.loadCatalog(force = true); viewModel.watchChildDevices(); viewModel.refreshSkills() }
     DisposableEffect(Unit) { onDispose(viewModel::stopWatchingChildDevices) }
     LaunchedEffect(state.createdLesson?.sessionId) { state.createdLesson?.let { viewModel.consumeCreatedLesson(); onStarted(it) } }
-    val pane = if (state.child == null) HubPane.HOME else state.pane
-    BackHandler(enabled = pane != HubPane.HOME) { viewModel.setPane(if (pane == HubPane.CHILD) HubPane.HOME else HubPane.CHILD) }
+    val pane = state.shownPane
+    BackHandler(enabled = state.backPane != null) { state.backPane?.let(viewModel::setPane) }
 
-    Box(Modifier.fillMaxSize().background(Oyla.Page).safeDrawingPadding()) {
+    Box(Modifier.fillMaxSize().background(Oyla.Page)) {
         AnimatedContent(
             targetState = pane, label = "hub",
             transitionSpec = { (fadeIn() + slideInHorizontally { it / 12 }) togetherWith fadeOut() }
         ) { screen ->
+            // The painted screens fill the display edge to edge; the working ones keep clear of the system bars.
             when (screen) {
-                HubPane.HOME -> HomeScreen(state, centerName, viewModel, onOpenSettings)
-                HubPane.CHILD -> ChildScreen(state, viewModel)
-                HubPane.BUILD -> BuildScreen(state, viewModel)
-                HubPane.PACKS -> PacksScreen(state, viewModel)
+                HubPane.START -> StartScreen(state, viewModel, onOpenSettings)
+                HubPane.WHO -> WhoPlaysScreen(state, viewModel)
+                HubPane.HOME -> ChildrenScreen(state, viewModel)
+                else -> Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    when (screen) {
+                        HubPane.CHILD -> ChildScreen(state, viewModel)
+                        HubPane.BUILD -> BuildScreen(state, viewModel)
+                        else -> PacksScreen(state, viewModel)
+                    }
+                }
             }
         }
     }
 }
 
-// ——— Top bar of «Сегодня» and the child's cabinet ———
-
 @Composable
-private fun TopBar(state: ManagedLessonLaunchState, centerName: String, viewModel: ManagedLessonLaunchViewModel, onOpenSettings: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().height(52.dp).background(Oyla.Card).padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Mascot(Modifier.size(32.dp))
-        Column(Modifier.weight(1f)) {
-            Text("Ойла", color = Oyla.Ink, fontSize = 20.sp, fontWeight = FontWeight.Black, lineHeight = 22.sp)
-            Text(centerName, color = Oyla.Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        TabletPicker(state, viewModel)
-        HubPicker(
-            icon = null, avatar = state.specialist?.firstName?.take(1),
-            title = state.specialist?.let { "${it.firstName} ${it.lastName.orEmpty()}".trim() } ?: "Кто ведёт?",
-            caption = state.specialist?.specialization ?: "ведёт занятие",
-            options = state.specialists.map { it.id to "${it.firstName} ${it.lastName.orEmpty()}".trim() },
-            onSelect = viewModel::selectSpecialist
-        )
-        Box(Modifier.size(38.dp).clip(CircleShape).background(Oyla.Page).clickable(onClick = onOpenSettings), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Settings, "Настройки", tint = Oyla.Ink)
-        }
-    }
-}
-
-@Composable
-private fun TabletPicker(state: ManagedLessonLaunchState, viewModel: ManagedLessonLaunchViewModel) {
+internal fun TabletPicker(state: ManagedLessonLaunchState, viewModel: ManagedLessonLaunchViewModel) {
     val online = state.childDevice != null
     var open by remember { mutableStateOf(false) }
     val pulse = rememberInfiniteTransition(label = "tablet")
@@ -192,169 +160,10 @@ private fun TabletPicker(state: ManagedLessonLaunchState, viewModel: ManagedLess
 }
 
 @Composable
-private fun HubPicker(icon: ImageVector?, avatar: String?, title: String, caption: String, captionColor: Color = Oyla.Muted, options: List<Pair<String, String>>, onSelect: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Row(
-            Modifier.clip(RoundedCornerShape(50)).background(Oyla.Page).clickable(enabled = options.size > 1) { open = true }
-                .padding(start = 3.dp, end = 12.dp, top = 3.dp, bottom = 3.dp).widthIn(max = 250.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(Modifier.size(30.dp).clip(CircleShape).background(if (icon != null) Oyla.Card else Oyla.Violet), contentAlignment = Alignment.Center) {
-                if (icon != null) Icon(icon, null, tint = Oyla.Ink, modifier = Modifier.size(20.dp))
-                else Text(avatar ?: "?", color = Color.White, fontWeight = FontWeight.Black, fontSize = 17.sp)
-            }
-            Column(Modifier.weight(1f, fill = false)) {
-                Text(title, color = Oyla.Ink, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(caption, color = captionColor, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (options.size > 1) Icon(Icons.Outlined.ExpandMore, "Сменить", tint = Oyla.Muted)
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            options.forEach { (id, label) -> DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onSelect(id) }) }
-        }
-    }
-}
-
-// ——— «Сегодня»: greeting and finding a child ———
-
-@Composable
-private fun HomeScreen(state: ManagedLessonLaunchState, centerName: String, viewModel: ManagedLessonLaunchViewModel, onOpenSettings: () -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        TopBar(state, centerName, viewModel, onOpenSettings)
-        Row(Modifier.weight(1f).fillMaxWidth().padding(start = 28.dp, end = 28.dp, top = 22.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Column {
-                    Text(greeting(state.specialist?.firstName), color = Oyla.Ink, fontSize = 36.sp, fontWeight = FontWeight.Black,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 40.sp)
-                    Text("${todayLine()} · ${state.children.size} ${childrenWord(state.children.size)} в центре", color = Oyla.Muted, fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold, maxLines = 1)
-                }
-                SearchField(state.childQuery, viewModel::setChildQuery)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(ChildFilter.ALL to "Все", ChildFilter.GOALS to "С целями", ChildFilter.IDLE to "Давно не было", ChildFilter.UNSCORED to "Без оценки")
-                        .forEach { (filter, label) -> FilterChip("$label · ${state.childCount(filter)}", state.childFilter == filter) { viewModel.setChildFilter(filter) } }
-                }
-                val children = state.visibleChildren
-                when {
-                    state.catalogLoading && state.children.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Oyla.Teal) }
-                    children.isEmpty() -> EmptyCard(
-                        when {
-                            state.children.isEmpty() -> "Детей пока нет. Добавьте их в кабинете центра или импортируйте из CRM."
-                            state.childQuery.isNotBlank() -> "Никого не нашли по «${state.childQuery.trim()}»"
-                            else -> "В этом фильтре никого нет"
-                        }, Modifier.weight(1f)
-                    )
-                    else -> LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(children, key = { it.id }) { child -> Box(Modifier.animateItem()) { ChildRowCard(child, state) { viewModel.selectChild(child.id) } } }
-                        item { Spacer(Modifier.height(16.dp)) }
-                    }
-                }
-            }
-            HomeAside(state, Modifier.width(300.dp).fillMaxHeight())
-        }
-    }
-}
-
-@Composable
-private fun SearchField(value: String, onChange: (String) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(18.dp)).background(Oyla.Card).padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Icon(Icons.Outlined.Search, null, tint = Oyla.Muted, modifier = Modifier.size(24.dp))
-        BasicTextField(
-            value = value, onValueChange = onChange, singleLine = true,
-            textStyle = TextStyle(color = Oyla.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold),
-            modifier = Modifier.weight(1f),
-            decorationBox = { inner -> Box { if (value.isEmpty()) Text("Найти ребёнка по имени или фамилии", color = Oyla.Muted, fontSize = 18.sp, fontWeight = FontWeight.Bold); inner() } }
-        )
-        if (value.isNotEmpty()) Icon(Icons.Outlined.Close, "Очистить", tint = Oyla.Muted, modifier = Modifier.size(24.dp).clickable { onChange("") })
-    }
-}
-
-@Composable
 private fun FilterChip(label: String, on: Boolean, onClick: () -> Unit) {
     val bg by animateColorAsState(if (on) Oyla.Ink else Oyla.Card, label = "filter")
     Text(label, color = if (on) Color.White else Oyla.Ink, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false,
         modifier = Modifier.height(42.dp).clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp))
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ChildRowCard(child: DeviceCatalogChild, state: ManagedLessonLaunchState, onOpen: () -> Unit) {
-    val flower = state.flowers[child.id]
-    val last = state.lastLessons[child.id]
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Oyla.Card).clickable(onClick = onOpen).padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
-        if (flower != null && flower.values.isNotEmpty()) {
-            SkillFlower(flowerValues(flower.domainCodes, flower.values), Modifier.size(92.dp), maxSize = 92.dp, showNumbers = false, center = child.firstName.take(1), delayMs = 0)
-        } else Avatar(child.firstName, 72.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(fullName(child), color = Oyla.Ink, fontSize = 23.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ageText(child.birthDate)?.let { Chip(it, Oyla.Page, Oyla.Ink, fontSize = 14.sp) }
-                if (flower != null && flower.goals > 0) Chip("★ целей: ${flower.goals}", Oyla.CoralSoft, Oyla.Coral, fontSize = 14.sp)
-                when {
-                    flower == null -> {}
-                    flower.scored == 0 -> Chip("ABLLS не оценён", Oyla.Page, Oyla.Muted, fontSize = 14.sp)
-                    else -> Chip("освоено ${(flower.total * 100).toInt()}% · оценка ${flower.assessedOn?.let(::hubShortDate) ?: ""}".trim(), Oyla.TealSoft, Oyla.TealDark, fontSize = 14.sp)
-                }
-            }
-            Text(
-                last?.let { "Прошлое занятие: ${hubShortDate(it.startedAt)} · ${it.completedCount} из ${it.exerciseCount} ${hubTasksWord(it.exerciseCount)}" } ?: "Ещё не занимались в Ойле",
-                color = Oyla.Muted, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-        }
-        PressableButton("Открыть", onOpen, height = 50.dp, fontSize = 18.sp, depth = 5.dp)
-    }
-}
-
-@Composable
-private fun HomeAside(state: ManagedLessonLaunchState, modifier: Modifier) {
-    val weekAgo = LocalDate.now().minusDays(7)
-    val lessonsWeek = state.lastLessons.values.count { runCatching { !LocalDate.parse(it.startedAt.take(10)).isBefore(weekAgo) }.getOrDefault(false) }
-    val goals = state.flowers.values.sumOf { it.goals }
-    val unscored = state.children.count { (state.flowers[it.id]?.scored ?: 0) == 0 }
-    val idleWithGoals = state.children.count { c -> (state.flowers[c.id]?.goals ?: 0) > 0 && state.lastLessons[c.id]?.startedAt?.let { runCatching { LocalDate.parse(it.take(10)).isBefore(weekAgo) }.getOrDefault(true) } != false }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Oyla.Card).padding(20.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top
-        ) {
-            Mascot(Modifier.size(70.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("ОЙЛИК ПОДСКАЗЫВАЕТ", color = Oyla.TealDeep, fontSize = 13.sp, fontWeight = FontWeight.Black)
-                Text(
-                    when {
-                        state.children.isEmpty() -> "Импортируйте детей из CRM — у каждого появится цветок навыков."
-                        idleWithGoals > 0 -> "У $idleWithGoals ${childrenWord(idleWithGoals, genitive = true)} есть цели, но больше недели не было занятий."
-                        unscored > 0 -> "$unscored ${childrenWord(unscored)} без оценки ABLLS: цветок появится после оценки в CRM."
-                        else -> "Нажмите на ребёнка — откроется его цветок навыков и сборка занятия."
-                    },
-                    color = Oyla.Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, lineHeight = 23.sp
-                )
-            }
-        }
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Oyla.Card).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Неделя", color = Oyla.Ink, fontSize = 18.sp, fontWeight = FontWeight.Black)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatTile("$lessonsWeek", "занятий", Modifier.weight(1f))
-                StatTile("$goals", "целей", Modifier.weight(1f))
-                StatTile("$unscored", "без оценки", Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatTile(value: String, label: String, modifier: Modifier) {
-    Column(modifier.clip(RoundedCornerShape(16.dp)).background(Oyla.Page).padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(value, color = Oyla.Ink, fontSize = 28.sp, fontWeight = FontWeight.Black)
-        Text(label, color = Oyla.Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 2, lineHeight = 15.sp, softWrap = label.contains(' '))
-    }
 }
 
 // ——— The child's profile: flower on the left, the domain's skills (tick to train) on the right ———
@@ -372,7 +181,7 @@ private fun ChildScreen(state: ManagedLessonLaunchState, viewModel: ManagedLesso
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             BackSquare { viewModel.setPane(HubPane.HOME) }
-            Avatar(child.firstName, 36.dp)
+            FriendAvatar(child, 42.dp)
             Column(Modifier.weight(1f)) {
                 Text(fullName(child), color = Oyla.Ink, fontSize = 19.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 21.sp)
                 Text(
@@ -383,7 +192,8 @@ private fun ChildScreen(state: ManagedLessonLaunchState, viewModel: ManagedLesso
                             profile?.lastAssessment != null -> "ABLLS" + (if (profile.lastAssessment.source == "CRM") " из CRM" else "") + " от ${hubShortDate(profile.lastAssessment.assessedOn)}"
                             profile != null -> "ABLLS ещё не оценён"
                             else -> null
-                        }
+                        },
+                        state.lastLessons[child.id]?.let { "прошлое занятие ${hubShortDate(it.startedAt)}: ${it.completedCount} из ${it.exerciseCount}" } ?: "ещё не занимались"
                     ).joinToString(" · "),
                     color = Oyla.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, lineHeight = 14.sp
                 )
@@ -520,17 +330,17 @@ internal fun ScorePill(score: Int?, size: Dp = 32.dp, strong: Boolean = false) {
 
 @Composable
 private fun LessonHeader(state: ManagedLessonLaunchState, viewModel: ManagedLessonLaunchViewModel) {
-    val child = state.child ?: return
+    val child = state.child
     Row(
         Modifier.fillMaxWidth().height(52.dp).background(Oyla.Card).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        BackSquare { viewModel.setPane(HubPane.CHILD) }
-        Avatar(child.firstName, 36.dp)
+        BackSquare { state.backPane?.let(viewModel::setPane) }
+        if (child != null) FriendAvatar(child, 42.dp) else OylikFace(36.dp)
         Column(Modifier.weight(1f)) {
-            Text("Занятие · ${child.firstName}", color = Oyla.Ink, fontSize = 19.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (child != null) "Занятие · ${child.firstName}" else "Наборы игр", color = Oyla.Ink, fontSize = 19.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Row(Modifier.clip(RoundedCornerShape(50)).background(Oyla.Page).padding(3.dp)) {
+        if (child != null) Row(Modifier.clip(RoundedCornerShape(50)).background(Oyla.Page).padding(3.dp)) {
             listOf(HubPane.BUILD to "Игры", HubPane.PACKS to "Наборы · ${state.templates.size}").forEach { (pane, label) ->
                 val on = state.pane == pane
                 Text(label, color = if (on) Oyla.Ink else Oyla.Muted, fontSize = 16.sp, fontWeight = FontWeight.Black, maxLines = 1,
@@ -750,6 +560,21 @@ private fun MiniText(text: String, enabled: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun StartButton(state: ManagedLessonLaunchState, viewModel: ManagedLessonLaunchViewModel) {
+    if (state.child == null) {
+        PressableButton("Выбрать, кто играет", { viewModel.setPane(HubPane.WHO) }, Modifier.fillMaxWidth(), height = 52.dp, fontSize = 19.sp)
+        return
+    }
+    // Without a remembered specialist the lesson cannot start: choose right here.
+    if (state.specialistId == null && state.specialists.isNotEmpty()) {
+        var open by remember { mutableStateOf(false) }
+        Box(Modifier.fillMaxWidth()) {
+            PressableButton("Кто ведёт занятие?", { open = true }, Modifier.fillMaxWidth(), height = 52.dp, fontSize = 19.sp)
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                state.specialists.forEach { s -> DropdownMenuItem(text = { Text(specialistName(s)) }, onClick = { open = false; viewModel.selectSpecialist(s.id) }) }
+            }
+        }
+        return
+    }
     val building = state.tab == LessonTab.BUILD
     val missing = when {
         state.specialistId == null -> "Выберите, кто ведёт занятие"
@@ -823,8 +648,8 @@ private fun PacksScreen(state: ManagedLessonLaunchState, viewModel: ManagedLesso
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (mine) SoftButton("Изменить", { viewModel.openPackInBuilder(preview.id, edit = true) }, Modifier.weight(1f), height = 46.dp)
-                    SoftButton("Копия", { viewModel.openPackInBuilder(preview.id, edit = false) }, Modifier.weight(1f), height = 46.dp,
+                    if (mine && state.child != null) SoftButton("Изменить", { viewModel.openPackInBuilder(preview.id, edit = true) }, Modifier.weight(1f), height = 46.dp)
+                    if (state.child != null) SoftButton("Копия", { viewModel.openPackInBuilder(preview.id, edit = false) }, Modifier.weight(1f), height = 46.dp,
                         enabled = state.builderAvailable && preview.exercises.all { it.exerciseId != null })
                     if (mine) SoftButton("Удалить", { confirmDelete = preview }, Modifier.weight(1f), height = 46.dp, color = Oyla.Coral)
                 }
@@ -871,16 +696,14 @@ private fun PackCard(pack: DeviceLessonTemplate, selected: Boolean, mine: Boolea
 // ——— Small shared pieces ———
 
 @Composable
-private fun BackSquare(onClick: () -> Unit) {
-    Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Oyla.Page).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Назад", tint = Oyla.Ink)
-    }
+private fun OylikFace(size: Dp) {
+    Image(painterResource(R.drawable.oylik_face), "Ойлик", Modifier.size(size).clip(CircleShape))
 }
 
 @Composable
-private fun Avatar(name: String, size: Dp) {
-    Box(Modifier.size(size).clip(CircleShape).background(Oyla.Amber), contentAlignment = Alignment.Center) {
-        Text(name.take(1).uppercase(), color = Color.White, fontSize = (size.value * 0.45f).sp, fontWeight = FontWeight.Black)
+private fun BackSquare(onClick: () -> Unit) {
+    Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Oyla.Page).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Назад", tint = Oyla.Ink)
     }
 }
 
@@ -891,6 +714,8 @@ private fun EmptyCard(text: String, modifier: Modifier) {
     }
 }
 
+internal fun specialistName(s: kz.oyla.app.data.remote.dto.DeviceCatalogSpecialist) = "${s.firstName} ${s.lastName.orEmpty()}".trim()
+
 private fun fullName(child: DeviceCatalogChild) = "${child.firstName} ${child.lastName.orEmpty()}".trim()
 
 /** Server values in domain-code order → petal order 1…14. */
@@ -900,14 +725,11 @@ internal fun flowerValues(codes: List<String>, values: List<Float>): List<Float>
     return out
 }
 
-private fun greeting(name: String?): String {
+internal fun greeting(name: String?): String {
     val hour = LocalTime.now().hour
     val hello = when (hour) { in 5..11 -> "Доброе утро"; in 12..17 -> "Добрый день"; in 18..22 -> "Добрый вечер"; else -> "Доброй ночи" }
     return if (name.isNullOrBlank()) hello else "$hello, $name"
 }
-
-private fun todayLine(): String = LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale("ru")))
-    .replaceFirstChar { it.titlecase(Locale("ru")) }
 
 internal fun ageText(birthDate: String?): String? = runCatching {
     val p = Period.between(LocalDate.parse(birthDate!!.take(10)), LocalDate.now())
@@ -915,16 +737,6 @@ internal fun ageText(birthDate: String?): String? = runCatching {
     val yWord = when { years % 10 == 1 && years % 100 != 11 -> "год"; years % 10 in 2..4 && years % 100 !in 12..14 -> "года"; else -> "лет" }
     if (p.months > 0) "$years $yWord ${p.months} мес" else "$years $yWord"
 }.getOrNull()
-
-private fun childrenWord(n: Int, genitive: Boolean = false): String {
-    val mod10 = n % 10; val mod100 = n % 100
-    return when {
-        genitive -> if (mod10 == 1 && mod100 != 11) "ребёнка" else "детей"
-        mod10 == 1 && mod100 != 11 -> "ребёнок"
-        mod10 in 2..4 && mod100 !in 12..14 -> "ребёнка"
-        else -> "детей"
-    }
-}
 
 internal fun hubShortDate(iso: String): String = runCatching {
     val date = LocalDate.parse(iso.take(10))

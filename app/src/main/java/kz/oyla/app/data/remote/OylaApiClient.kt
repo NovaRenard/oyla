@@ -60,6 +60,7 @@ interface OylaApi {
     suspend fun gotoExercise(sessionId: String, token: String, request: GotoExerciseRequest): NetworkResult<ExerciseStateResponse> = NetworkResult.HttpError(501)
     suspend fun setHelp(sessionId: String, token: String, request: kz.oyla.app.data.remote.dto.SetHelpRequest): NetworkResult<kz.oyla.app.data.remote.dto.HelpStateResponse> = NetworkResult.HttpError(501)
     suspend fun prompt(sessionId: String, token: String, request: kz.oyla.app.data.remote.dto.PromptRequest): NetworkResult<kz.oyla.app.data.remote.dto.PromptEventDto> = NetworkResult.HttpError(501)
+    suspend fun setComfort(sessionId: String, token: String, request: kz.oyla.app.data.remote.dto.ComfortDto): NetworkResult<kz.oyla.app.data.remote.dto.ComfortDto> = NetworkResult.HttpError(501)
     suspend fun skillSummary(sessionId: String, token: String): NetworkResult<kz.oyla.app.data.remote.dto.LessonMarksSummary> = NetworkResult.HttpError(501)
     suspend fun saveSkillMarks(sessionId: String, token: String, request: kz.oyla.app.data.remote.dto.SaveLessonMarksRequest): NetworkResult<kz.oyla.app.data.remote.dto.LessonMarksResult> = NetworkResult.HttpError(501)
 }
@@ -157,6 +158,8 @@ class OylaApiClient(
     override suspend fun setHelp(sessionId: String, token: String, request: kz.oyla.app.data.remote.dto.SetHelpRequest) =
         requestJsonAuth<kz.oyla.app.data.remote.dto.HelpStateResponse, kz.oyla.app.data.remote.dto.SetHelpRequest>("/api/v1/sessions/$sessionId/exercise/help", token, request)
 
+    override suspend fun setComfort(sessionId: String, token: String, request: kz.oyla.app.data.remote.dto.ComfortDto) =
+        requestJsonAuth<kz.oyla.app.data.remote.dto.ComfortDto, kz.oyla.app.data.remote.dto.ComfortDto>("/api/v1/sessions/$sessionId/comfort", token, request)
     override suspend fun prompt(sessionId: String, token: String, request: kz.oyla.app.data.remote.dto.PromptRequest) =
         requestJsonAuth<kz.oyla.app.data.remote.dto.PromptEventDto, kz.oyla.app.data.remote.dto.PromptRequest>("/api/v1/sessions/$sessionId/exercise/prompt", token, request)
 

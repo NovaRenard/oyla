@@ -33,6 +33,9 @@ class SessionEventHub(private val json: Json) {
 
     private val connections = ConcurrentHashMap<UUID, MutableSet<Connection>>()
 
+    /** The last comfort settings of each running lesson, for a child tablet that connects or reconnects later. */
+    private val comfort = ConcurrentHashMap<UUID, String>()
+
     fun register(sessionId: UUID, role: DeviceRole, socket: DefaultWebSocketServerSession) {
         val connection = Connection(role, socket)
         connections.computeIfAbsent(sessionId) { ConcurrentHashMap.newKeySet() }.add(connection)
@@ -53,11 +56,21 @@ class SessionEventHub(private val json: Json) {
         )
     }
 
+    suspend fun publishComfort(sessionId: UUID, event: kz.oyla.server.model.dto.ComfortEvent) {
+        val payload = json.encodeToString(event)
+        comfort[sessionId] = payload
+        publishToRole(sessionId, DeviceRole.CHILD, payload)
+    }
+
+    fun comfortPayload(sessionId: UUID): String? = comfort[sessionId]
+
     suspend fun publishSessionCancelled(sessionId: UUID) {
+        comfort.remove(sessionId)
         publishToAll(sessionId, json.encodeToString(SessionCancelledEvent(sessionId = sessionId.toString())))
     }
 
     suspend fun publishSessionCompleted(sessionId: UUID) {
+        comfort.remove(sessionId)
         publishToAll(sessionId, json.encodeToString(SessionCompletedEvent(sessionId = sessionId.toString())))
     }
 

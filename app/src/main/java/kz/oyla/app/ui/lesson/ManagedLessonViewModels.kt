@@ -28,8 +28,8 @@ import kz.oyla.app.data.local.LastSpecialistStorage
 
 enum class LessonTab { READY, BUILD }
 
-/** The specialist's screens: all children, one child's cabinet, the lesson builder and the packs. */
-enum class HubPane { HOME, CHILD, BUILD, PACKS }
+/** The specialist's screens: «Дом Ойлы», who plays today, all children, one child's cabinet, the lesson builder and the packs. */
+enum class HubPane { START, WHO, HOME, CHILD, BUILD, PACKS }
 
 /** Quick filters of the children list on the specialist's home. */
 enum class ChildFilter { ALL, GOALS, UNSCORED, IDLE }
@@ -39,6 +39,16 @@ enum class PackFilter { ALL, MINE, CENTER, OYLA }
 
 /** 0 for skills in progress, 1 for not yet started, 2 for learned: what the builder offers first. */
 internal fun skillRank(score: Int?) = when { score == null || score == 0 -> 1; score >= 4 -> 2; else -> 0 }
+
+private val KazakhLetters = mapOf('ә' to 'а', 'і' to 'и', 'ң' to 'н', 'ғ' to 'г', 'ү' to 'у', 'ұ' to 'у', 'қ' to 'к', 'ө' to 'о', 'һ' to 'х', 'ё' to 'е')
+private fun nameKey(text: String) = text.lowercase().map { KazakhLetters[it] ?: it }.joinToString("")
+
+/** Children whose name matches every word typed, in any order; «Айгерим» also finds «Әйгерім». */
+internal fun List<DeviceCatalogChild>.named(query: String): List<DeviceCatalogChild> {
+    val words = nameKey(query).split(' ').filter { it.isNotBlank() }
+    if (words.isEmpty()) return this
+    return filter { c -> val name = nameKey("${c.firstName} ${c.lastName.orEmpty()}"); words.all { it in name } }
+}
 
 /** One line of the lesson the specialist builds: an exercise repeated [count] times at [level]. */
 data class BuiltItem(val game: DeviceGame, val count: Int = 1, val level: Int? = game.level)
@@ -71,7 +81,9 @@ data class ManagedLessonLaunchState(
     val errorMessage: String? = null,
     val createdLesson: DeviceLessonResponse? = null,
     val recoveredLesson: DeviceLessonResponse? = null,
-    val pane: HubPane = HubPane.HOME,
+    val pane: HubPane = HubPane.START,
+    /** Where «Назад» leads from the builder and the packs: the screen the lesson was started from. */
+    val lessonBack: HubPane = HubPane.CHILD,
     val childFilter: ChildFilter = ChildFilter.ALL,
     /** Skills the builder looks for games for; picked from the chosen domains. */
     val pickedSkills: Set<String> = emptySet(),
@@ -88,6 +100,17 @@ data class ManagedLessonLaunchState(
     /** The specialist's own pack being changed in the builder: saving updates it instead of making a new one. */
     val editingTemplateId: String? = null
 ) {
+    /** The cabinet and the builder need a child; the packs can also be looked through without one. */
+    val shownPane: HubPane get() = if (child == null && (pane == HubPane.CHILD || pane == HubPane.BUILD)) HubPane.HOME else pane
+    val backPane: HubPane? get() = when (shownPane) {
+        HubPane.START -> null
+        HubPane.WHO, HubPane.HOME -> HubPane.START
+        HubPane.CHILD -> HubPane.HOME
+        HubPane.BUILD, HubPane.PACKS -> lessonBack
+    }
+    /** Those who played last come first, then the others by name. */
+    val recentChildren: List<DeviceCatalogChild> get() = children
+        .sortedWith(compareByDescending<DeviceCatalogChild> { lastLessons[it.id]?.startedAt.orEmpty() }.thenBy { "${it.firstName} ${it.lastName.orEmpty()}".lowercase() })
     val profile get() = childId?.let(profiles::get)
     val flower get() = childId?.let(flowers::get)
     /** Skill id → domain code, from the chosen child's map (the same map for every child). */
@@ -127,18 +150,15 @@ data class ManagedLessonLaunchState(
     val builderAvailable get() = games.isNotEmpty()
     val queueTotal get() = queue.sumOf { it.count }
     val visibleChildren: List<DeviceCatalogChild> get() {
-        val q = childQuery.trim()
         val weekAgo = java.time.LocalDate.now().minusDays(7)
-        return children.filter { c -> q.isEmpty() || "${c.firstName} ${c.lastName.orEmpty()}".contains(q, ignoreCase = true) }
-            .filter { c ->
-                when (childFilter) {
-                    ChildFilter.ALL -> true
-                    ChildFilter.GOALS -> (flowers[c.id]?.goals ?: 0) > 0
-                    ChildFilter.UNSCORED -> (flowers[c.id]?.scored ?: 0) == 0
-                    ChildFilter.IDLE -> lastLessons[c.id]?.startedAt?.let { runCatching { java.time.LocalDate.parse(it.take(10)).isBefore(weekAgo) }.getOrDefault(true) } ?: true
-                }
+        return recentChildren.named(childQuery).filter { c ->
+            when (childFilter) {
+                ChildFilter.ALL -> true
+                ChildFilter.GOALS -> (flowers[c.id]?.goals ?: 0) > 0
+                ChildFilter.UNSCORED -> (flowers[c.id]?.scored ?: 0) == 0
+                ChildFilter.IDLE -> lastLessons[c.id]?.startedAt?.let { runCatching { java.time.LocalDate.parse(it.take(10)).isBefore(weekAgo) }.getOrDefault(true) } ?: true
             }
-            .sortedBy { "${it.firstName} ${it.lastName.orEmpty()}".lowercase() }
+        }
     }
     fun childCount(filter: ChildFilter) = copy(childFilter = filter, childQuery = "").visibleChildren.size
     val goalPlan get() = childId?.let(goalPlans::get)?.takeIf { it.goals.isNotEmpty() }
@@ -201,13 +221,23 @@ class ManagedLessonLaunchViewModel(
     }
     fun selectChild(id: String) {
         val same = _uiState.value.childId == id
-        _uiState.value = _uiState.value.copy(childId = id, errorMessage = null, pane = HubPane.CHILD,
+        _uiState.value = _uiState.value.copy(childId = id, childQuery = "", errorMessage = null, pane = HubPane.CHILD, lessonBack = HubPane.CHILD,
             openDomain = if (same) _uiState.value.openDomain else null,
             pickedSkills = if (same) _uiState.value.pickedSkills else emptySet(),
             buildDomains = if (same) _uiState.value.buildDomains else emptySet(),
             queue = if (same) _uiState.value.queue else emptyList(), queueBase = if (same) _uiState.value.queueBase else null,
             queueName = if (same) _uiState.value.queueName else null, editingTemplateId = if (same) _uiState.value.editingTemplateId else null)
         loadGoalPlan(id); loadProfile(id)
+    }
+
+    /** From «Кто сегодня играет?»: the child is chosen, next come the games. */
+    fun pickForLesson(id: String) {
+        selectChild(id)
+        _uiState.value = _uiState.value.copy(pane = HubPane.PACKS, tab = LessonTab.READY, lessonBack = HubPane.WHO, savedMessage = null)
+    }
+    /** «Наборы игр» from the first screen: looking through them for nobody in particular. */
+    fun browsePacks() {
+        _uiState.value = _uiState.value.copy(childId = null, pane = HubPane.PACKS, tab = LessonTab.READY, lessonBack = HubPane.START, errorMessage = null, savedMessage = null)
     }
 
     private var profileJob: Job? = null
@@ -234,7 +264,9 @@ class ManagedLessonLaunchViewModel(
     }
 
     fun setPane(pane: HubPane) {
+        val leaving = pane == HubPane.START
         _uiState.value = _uiState.value.copy(pane = pane, errorMessage = null, savedMessage = null,
+            childQuery = if (leaving) "" else _uiState.value.childQuery, childFilter = if (leaving) ChildFilter.ALL else _uiState.value.childFilter,
             tab = when (pane) { HubPane.BUILD -> LessonTab.BUILD; HubPane.PACKS -> LessonTab.READY; else -> _uiState.value.tab })
     }
     fun openDomain(code: String?) { _uiState.value = _uiState.value.copy(openDomain = code) }
@@ -410,13 +442,20 @@ class ManagedLessonLaunchViewModel(
     private var devicePolling: Job? = null
 
     /** Keeps the list of free child tablets fresh and picks one automatically. */
+    // While one screen slides over another both are watching: the last one to leave stops the polling.
+    private var deviceWatchers = 0
+
     fun watchChildDevices() {
+        deviceWatchers++
         if (devicePolling?.isActive == true) return
         devicePolling = viewModelScope.launch {
             while (isActive) { refreshChildDevices(); delay(4_000) }
         }
     }
-    fun stopWatchingChildDevices() { devicePolling?.cancel(); devicePolling = null }
+    fun stopWatchingChildDevices() {
+        deviceWatchers = (deviceWatchers - 1).coerceAtLeast(0)
+        if (deviceWatchers == 0) { devicePolling?.cancel(); devicePolling = null }
+    }
 
     private suspend fun refreshChildDevices() {
         when (val result = gateway.availableChildDevices(deviceToken)) {

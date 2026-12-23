@@ -147,7 +147,7 @@ fun SpecialistExerciseScreen(
                         }
                     } else if (exercise.exercise != null) {
                         Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f)) {
-                            ExerciseStage(state = exercise, specialistView = true, mediaToken = viewModel.mediaToken)
+                            ExerciseStage(state = exercise, specialistView = true, mediaToken = viewModel.mediaToken, calm = state.calm)
                         }
                     } else {
                         Text("Задание появится здесь", color = PultMuted, fontSize = 16.sp)

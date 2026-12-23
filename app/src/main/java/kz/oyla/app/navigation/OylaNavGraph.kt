@@ -62,7 +62,7 @@ fun OylaNavGraph(
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
     val specialistViewModel: SpecialistSessionViewModel = viewModel(
-        factory = remember { SpecialistSessionViewModelFactory(sessionRepository, webSocketClient, deviceToken) }
+        factory = remember { SpecialistSessionViewModelFactory(sessionRepository, webSocketClient, deviceToken, devicePreferences.comfortFlow) }
     )
     val childViewModel: ChildSessionViewModel = viewModel(
         factory = remember { ChildSessionViewModelFactory(sessionRepository, webSocketClient, deviceToken) }
@@ -131,7 +131,6 @@ fun OylaNavGraph(
                 // One screen instead of the old step-by-step wizard: child + lesson → «Начать».
                 kz.oyla.app.ui.lesson.SpecialistHubScreen(
                     viewModel = lessonLaunchViewModel,
-                    centerName = centerName,
                     onOpenSettings = {
                         navController.navigate(OylaDestination.SPECIALIST_SETTINGS.route)
                     },
@@ -142,8 +141,10 @@ fun OylaNavGraph(
                 )
             }
             composable(OylaDestination.SPECIALIST_SETTINGS.route) {
-                SpecialistSettingsScreen(
-                    role = DeviceRole.SPECIALIST,
+                val comfort by devicePreferences.comfortFlow.collectAsState(kz.oyla.app.data.local.LessonComfort())
+                kz.oyla.app.ui.lesson.SpecialistSettings(
+                    viewModel = lessonLaunchViewModel, centerName = centerName, deviceName = deviceName,
+                    comfort = comfort, onComfort = { scope.launch { devicePreferences.saveComfort(it) } },
                     onBack = { navController.popBackStack() },
                     onChangeMode = if (allowLegacyRoleSelection) {
                         {

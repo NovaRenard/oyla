@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -27,6 +28,7 @@ import kz.oyla.app.ui.play.BoardActions
 import kz.oyla.app.ui.play.ChildFinishScene
 import kz.oyla.app.ui.play.ChildPathScene
 import kz.oyla.app.ui.play.ExerciseStage
+import kz.oyla.app.ui.play.LocalCalm
 import kz.oyla.app.ui.play.PlayCanvas
 import kz.oyla.app.ui.play.u
 import kz.oyla.app.ui.play.us
@@ -44,6 +46,7 @@ fun ChildExerciseScreen(
     val state by viewModel.uiState.collectAsState()
     val exerciseState = state.exercise
     val audio = rememberExerciseAudioPlayer()
+    audio.volume = state.comfort.voiceVolume / 100f
     var showAdultMenu by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { viewModel.restoreActiveSession() }
     LaunchedEffect(state.sessionEndedId) {
@@ -88,7 +91,7 @@ fun ChildExerciseScreen(
         if (exerciseState.planCompleted) { kotlinx.coroutines.delay(1400); showFinish = true } else showFinish = false
     }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF5EC4F0))) {
+    CompositionLocalProvider(LocalCalm provides state.comfort.calm) { Box(Modifier.fillMaxSize().background(Color(0xFF5EC4F0))) {
         when {
             exerciseState.planCompleted && (showFinish || exerciseState.exercise == null) -> ChildFinishScene(state.session?.childName ?: exerciseState.childName, exerciseState.totalExercises, openAdult)
             exerciseState.exercise == null || exerciseState.exerciseStatus == ExerciseUiStatus.PENDING || (pathShowing && !exerciseState.planCompleted) ->
@@ -119,7 +122,7 @@ fun ChildExerciseScreen(
                 }
             }
         }
-    }
+    } }
     if (showAdultMenu) AdultMenuDialog(
         onDismiss = { showAdultMenu = false },
         onSettings = onOpenSettings,

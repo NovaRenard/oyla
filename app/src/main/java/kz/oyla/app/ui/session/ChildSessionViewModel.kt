@@ -36,7 +36,8 @@ data class ChildSessionUiState(
     val socketState: SocketConnectionState = SocketConnectionState.DISCONNECTED,
     val connectionSuccessId: String? = null,
     val sessionEndedId: String? = null,
-    val exercise: ExerciseUiState = ExerciseUiState()
+    val exercise: ExerciseUiState = ExerciseUiState(),
+    val comfort: kz.oyla.app.data.local.LessonComfort = kz.oyla.app.data.local.LessonComfort()
 )
 
 class ChildSessionViewModel(
@@ -269,6 +270,7 @@ class ChildSessionViewModel(
             "EXERCISE_STARTED" -> applyExerciseEvent(event, requestAudio = true)
             "ANSWER_RECEIVED", "EXERCISE_COMPLETED" -> applyExerciseEvent(event)
             "WHITEBOARD_STROKE_STARTED", "WHITEBOARD_STROKE_POINTS", "WHITEBOARD_STROKE_COMPLETED", "WHITEBOARD_CLEARED", "WHITEBOARD_UNDONE", "WHITEBOARD_CHILD_PERMISSION_CHANGED" -> applyWhiteboardEvent(event)
+            "COMFORT" -> _uiState.value = _uiState.value.copy(comfort = kz.oyla.app.data.local.LessonComfort(event.calm ?: false, event.voiceVolume ?: 100))
             "PROMPT" -> setExercise { ex ->
                 if (event.sessionExerciseId != null && event.sessionExerciseId != ex.sessionExerciseId) return@setExercise ex
                 when (event.kind) {

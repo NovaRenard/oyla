@@ -476,7 +476,8 @@ class SaasService(
     suspend fun deviceChildren(device: DeviceRecord): List<ChildDto> {
         val active = requireActiveDevice(device)
         requireSpecialistDevice(active)
-        return repository.listChildren(active.centerId, ChildListFilter(ChildStatus.ACTIVE)).map { it.toDto() }
+        val numbers = repository.childNumbers(active.centerId)
+        return repository.listChildren(active.centerId, ChildListFilter(ChildStatus.ACTIVE)).map { it.toDto().copy(friendNumber = numbers[it.id]) }
     }
 
     suspend fun deviceSpecialists(device: DeviceRecord): List<SpecialistDto> {

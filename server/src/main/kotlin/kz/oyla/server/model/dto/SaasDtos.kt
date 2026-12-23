@@ -121,7 +121,9 @@ import kz.oyla.server.model.SpecialistStatus
     val status: ChildStatus,
     val createdAt: String,
     val updatedAt: String,
-    val source: ChildDataSourceDto? = null
+    val source: ChildDataSourceDto? = null,
+    /** Which place the child took in the centre (0, 1, 2…): the tablets pick the child's picture friend by it. */
+    val friendNumber: Int? = null
 )
 @Serializable data class CreateChildRequest(val firstName: String, val lastName: String? = null, val birthDate: String? = null)
 @Serializable data class UpdateChildRequest(val firstName: String? = null, val lastName: String? = null, val birthDate: String? = null)

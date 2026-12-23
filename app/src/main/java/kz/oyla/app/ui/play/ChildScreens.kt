@@ -181,6 +181,7 @@ fun ChildPathScene(total: Int, position: Int, onAdult: () -> Unit) {
 /** End of the lesson: confetti, stars and a new sticker. */
 @Composable
 fun ChildFinishScene(childName: String?, stars: Int, onAdult: () -> Unit) {
+    val calm = LocalCalm.current
     val transition = rememberInfiniteTransition(label = "dance")
     val dance by transition.animateFloat(-8f, 8f, infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "danceA")
     PlayCanvas {
@@ -203,7 +204,7 @@ fun ChildFinishScene(childName: String?, stars: Int, onAdult: () -> Unit) {
                 Text("Новая наклейка!", color = Play.Ink, fontSize = 28.us, fontWeight = FontWeight.Black)
             }
         }
-        Box(Modifier.offset(150.u, 400.u).size(220.u).graphicsLayer { rotationZ = dance; translationY = -dance.coerceAtLeast(0f) * 3f * density }) {
+        Box(Modifier.offset(150.u, 400.u).size(220.u).graphicsLayer { if (!calm) { rotationZ = dance; translationY = -dance.coerceAtLeast(0f) * 3f * density } }) {
             Mascot(Modifier.fillMaxSize(), mood = MascotMood.HAPPY, waving = true)
         }
         Box(Modifier.offset(0.u, 650.u).size(1280.u, 100.u), contentAlignment = Alignment.Center) {
