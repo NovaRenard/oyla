@@ -46,6 +46,15 @@
 		}
 	}
 
+	# Android app releases, put here by deploy/scripts/publish-app.sh.
+	redir /download /download/oyla.apk
+	handle_path /download/* {
+		root * /srv/releases
+		header Cache-Control "no-store"
+		header *.apk Content-Type "application/vnd.android.package-archive"
+		file_server
+	}
+
 	handle {
 		reverse_proxy oyla-web:8080
 	}

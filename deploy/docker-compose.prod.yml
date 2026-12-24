@@ -76,6 +76,7 @@ services:
       - "443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${OYLA_RELEASES_DIR:-/srv/apps/oyla/releases}:/srv/releases:ro
       - oyla-caddy-data:/data
       - oyla-caddy-config:/config
     depends_on:
