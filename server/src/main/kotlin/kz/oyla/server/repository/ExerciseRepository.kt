@@ -72,6 +72,8 @@ interface ExerciseRepository {
     suspend fun findAttemptByClientEventId(clientEventId: UUID): ExerciseAttemptRecord?
     suspend fun findLatestAttempt(sessionExerciseId: UUID): ExerciseAttemptRecord?
     suspend fun findAttempts(sessionExerciseId: UUID): List<ExerciseAttemptRecord>
+    /** Every answer of the lesson at once, in the order they were given within each exercise. */
+    suspend fun findSessionAttempts(sessionId: UUID): List<ExerciseAttemptRecord>
     suspend fun countAttempts(sessionExerciseId: UUID): Int
     suspend fun createAttempt(record: ExerciseAttemptRecord): Boolean
     /** The specialist corrects the help of an answer already given. */

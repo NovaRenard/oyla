@@ -2,6 +2,7 @@ package kz.oyla.app.ui.lesson
 
 import kz.oyla.app.data.remote.dto.ChildLastLesson
 import kz.oyla.app.data.remote.dto.DeviceCatalogChild
+import kz.oyla.app.data.remote.dto.DeviceGame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -25,7 +26,10 @@ class HubNavigationTest {
 
     @Test
     fun `back leads to the screen the lesson was started from`() {
-        assertEquals(HubPane.WHO, state.copy(childId = "a", pane = HubPane.PACKS, lessonBack = HubPane.WHO).backPane)
+        assertEquals(HubPane.WHO, state.copy(childId = "a", pane = HubPane.BUILD, lessonBack = HubPane.WHO).backPane)
+        assertEquals("the list of games and the packs return to the lesson", HubPane.BUILD, state.copy(childId = "a", pane = HubPane.GAMES, lessonBack = HubPane.WHO).backPane)
+        assertEquals(HubPane.BUILD, state.copy(childId = "a", pane = HubPane.PACKS, games = listOf(DeviceGame("g", "Пары", "MEMORY", "SYSTEM"))).backPane)
+        assertEquals("a pack was chosen first", HubPane.PACKS, state.copy(pane = HubPane.WHO, packForLesson = "p").backPane)
         assertEquals(HubPane.CHILD, state.copy(childId = "a", pane = HubPane.BUILD).backPane)
         assertEquals(HubPane.START, state.copy(pane = HubPane.PACKS, lessonBack = HubPane.START).backPane)
         assertEquals(HubPane.START, state.copy(pane = HubPane.WHO).backPane)

@@ -24,8 +24,8 @@ android {
         applicationId = "kz.oyla.app"
         minSdk = 28
         targetSdk = 36
-        versionCode = 10
-        versionName = "2.4.3"
+        versionCode = 11
+        versionName = "2.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -56,11 +56,14 @@ android {
                 "WS_BASE_URL",
                 "\"${configuredUrl("OYLA_WS_BASE_URL", "ws://localhost:8080")}\""
             )
+            // Empty: a debug build does not look for updates.
+            buildConfigField("String", "UPDATE_URL", "\"${configuredUrl("OYLA_UPDATE_URL", "")}\"")
         }
         release {
             if (releaseStoreFile != null) signingConfig = signingConfigs.getByName("release")
             buildConfigField("String", "API_BASE_URL", "\"https://oyla.saadsarbas.com\"")
             buildConfigField("String", "WS_BASE_URL", "\"wss://oyla.saadsarbas.com\"")
+            buildConfigField("String", "UPDATE_URL", "\"https://oyla.saadsarbas.com/download/oyla.json\"")
             optimization {
                 enable = false
             }
@@ -97,6 +100,7 @@ dependencies {
     implementation(libs.ktor.client.websockets)
     implementation(libs.ktor.serialization.kotlinx.json)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

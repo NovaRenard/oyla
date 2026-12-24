@@ -25,7 +25,9 @@ import kz.oyla.server.model.SkillLevel
 import kz.oyla.server.model.SystemSkillCatalog
 import kz.oyla.server.model.dto.AuthResponse
 import kz.oyla.server.model.dto.ChildDto
+import kz.oyla.server.model.dto.ChildLessonDto
 import kz.oyla.server.model.dto.ChildSkillProfileDto
+import kz.oyla.server.model.dto.ChildSkillsSavedDto
 import kz.oyla.server.model.dto.ContentExerciseDto
 import kz.oyla.server.model.dto.ExerciseSkillsDto
 import kz.oyla.server.model.dto.SkillAssessmentDto
@@ -196,6 +198,116 @@ class SkillRoutesTest {
         val noGoals = createChild(token, "Без целей")
         assertTrue(goalPlan(tablet, noGoals.id).let { it.goals.isEmpty() && it.items.isEmpty() })
     }
+
+    @Test fun `the specialist sets marks and goals by hand on the tablet and every save is kept`() = withServer {
+        val token = register("by-hand@example.com").accessToken
+        val child = createChild(token, "Амир")
+        val specialistId = createSpecialist(token)
+        val tablet = activateDevice(token, "Кабинет", "SPECIALIST", "by-hand-specialist")
+        setGoals(token, child.id, "765")
+
+        val saved = json.decodeFromString<ChildSkillsSavedDto>(saveSkills(tablet, child.id,
+            """{"specialistId":"$specialistId","marks":[${mark("1272", 2)},${mark("1279", 0)}],"addGoals":["${skill("1272")}"]}""").also { assertEquals(HttpStatusCode.OK, it.status) }.bodyAsText())
+        assertEquals(kz.oyla.server.model.dto.CrmPushStatus.NOT_LINKED, saved.crm)
+        val skills = saved.profile.categories.flatMap { it.skills }.associateBy { it.code }
+        assertEquals(2, skills.getValue("1272").score); assertTrue(skills.getValue("1272").isGoal)
+        assertEquals(0, skills.getValue("1279").score); assertNull(skills.getValue("1284").score)
+        assertTrue("a goal set on the web stays", skills.getValue("765").isGoal)
+        assertEquals("Айгерим", saved.profile.lastAssessment?.specialistName)
+        assertEquals("2026-12-04", saved.profile.lastAssessment?.assessedOn)
+
+        // The second save of the same day wins, the first stays in the history; a full score meets the goal.
+        clock.now = clock.now.plusSeconds(60)
+        saveSkills(tablet, child.id, """{"specialistId":"$specialistId","marks":[${mark("1272", 4)}],"removeGoals":["${skill("765")}"]}""")
+        val after = profile(token, child.id)
+        assertEquals(4, after.categories.flatMap { it.skills }.single { it.code == "1272" }.score)
+        assertEquals(0, after.categories.flatMap { it.skills }.single { it.code == "1279" }.score)
+        assertTrue(after.goals.isEmpty())
+        assertEquals(2, json.decodeFromString<List<SkillAssessmentSummaryDto>>(client.get("/api/v1/children/${child.id}/skill-assessments") { bearer(token) }.bodyAsText()).size)
+    }
+
+    @Test fun `marks by hand are validated and stay inside the centre`() = withServer {
+        val token = register("by-hand-check@example.com").accessToken
+        val child = createChild(token, "Амир")
+        val specialistId = createSpecialist(token)
+        val tablet = activateDevice(token, "Кабинет", "SPECIALIST", "check-specialist")
+        val childTablet = activateDevice(token, "Детский", "CHILD", "check-child")
+        val other = register("by-hand-other@example.com").accessToken
+        val stranger = createChild(other, "Чужой"); val foreignSpecialist = createSpecialist(other)
+        val good = """{"specialistId":"$specialistId","marks":[${mark("1272", 2)}]}"""
+
+        assertEquals(HttpStatusCode.BadRequest, saveSkills(tablet, child.id, """{"specialistId":"$specialistId"}""").status)
+        assertEquals(HttpStatusCode.BadRequest, saveSkills(tablet, child.id, """{"specialistId":"$specialistId","marks":[${mark("1272", 5)}]}""").status)
+        assertEquals(HttpStatusCode.BadRequest, saveSkills(tablet, child.id, """{"specialistId":"$specialistId","marks":[${mark("1272", 1)},${mark("1272", 2)}]}""").status)
+        val eleven = SystemSkillCatalog.skills.take(11).joinToString(",") { "\"${it.id}\"" }
+        // Nothing of a refused save is kept, its marks included.
+        assertEquals(HttpStatusCode.BadRequest, saveSkills(tablet, child.id, """{"specialistId":"$specialistId","marks":[${mark("1272", 2)}],"addGoals":[$eleven]}""").status)
+        assertNull(profile(token, child.id).lastAssessment); assertTrue(profile(token, child.id).goals.isEmpty())
+        assertEquals(HttpStatusCode.NotFound, saveSkills(tablet, child.id, good.replace(specialistId, foreignSpecialist)).status)
+        assertEquals(HttpStatusCode.NotFound, saveSkills(tablet, stranger.id, good).status)
+        assertEquals(HttpStatusCode.Forbidden, saveSkills(childTablet, child.id, good).status)
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/device-data/children/${stranger.id}/lessons") { bearer(tablet.deviceToken) }.status)
+        assertEquals(HttpStatusCode.Forbidden, client.get("/api/v1/device-data/children/${child.id}/lessons") { bearer(childTablet.deviceToken) }.status)
+        assertEquals(HttpStatusCode.OK, saveSkills(tablet, child.id, good).status)
+    }
+
+    @Test fun `past lessons tell how each game went, what grew and how to run it again`() = withServer {
+        val token = register("history@example.com").accessToken
+        val child = createChild(token, "Амир")
+        val specialistId = createSpecialist(token)
+        val tablet = activateDevice(token, "Кабинет", "SPECIALIST", "history-specialist")
+        val childTablet = activateDevice(token, "Детский", "CHILD", "history-child")
+        suspend fun lessons() = json.decodeFromString<List<ChildLessonDto>>(
+            client.get("/api/v1/device-data/children/${child.id}/lessons") { bearer(tablet.deviceToken) }.also { assertEquals(HttpStatusCode.OK, it.status) }.bodyAsText())
+        assertTrue(lessons().isEmpty())
+        assess(token, child.id, "2026-12-01", "1272" to 1)
+
+        val catalog = json.decodeFromString<List<kz.oyla.server.model.dto.DeviceGameDto>>(client.get("/api/v1/device-data/game-catalog") { bearer(tablet.deviceToken) }.bodyAsText())
+        val odd = catalog.first { it.activityType == "ODD_ONE" && it.generated }
+        val memory = catalog.first { it.activityType == "MEMORY" && it.generated }
+        val lesson = json.decodeFromString<kz.oyla.server.model.dto.DeviceLessonResponse>(client.post("/api/v1/device-lessons") { bearer(tablet.deviceToken)
+            jsonBody("""{"specialistId":"$specialistId","childId":"${child.id}","childDeviceId":"${childTablet.deviceId}","name":"Лишнее",
+                "items":[{"exerciseId":"${odd.id}","count":2,"level":1},{"exerciseId":"${memory.id}","count":1,"level":2}]}""") }.bodyAsText())
+        assertTrue("a lesson nobody played yet is not history", lessons().isEmpty())
+
+        val base = "/api/v1/sessions/${lesson.sessionId}/exercise"
+        val childToken = json.decodeFromString<kz.oyla.server.model.dto.ChildLessonAssignmentResponse>(
+            client.get("/api/v1/device-lessons/current-assignment") { bearer(childTablet.deviceToken) }.bodyAsText()).sessionToken
+        val state = json.decodeFromString<kz.oyla.server.model.dto.ExerciseStateResponse>(client.get("$base/state") { bearer(lesson.sessionToken) }.bodyAsText())
+        val exercise = checkNotNull(state.exercise)
+        client.post("$base/show") { bearer(lesson.sessionToken); jsonBody("""{"exerciseId":"${exercise.id}"}""") }
+        client.post("$base/start") { bearer(lesson.sessionToken); jsonBody("""{"sessionExerciseId":"${state.sessionExerciseId}"}""") }
+        client.post("$base/help") { bearer(lesson.sessionToken); jsonBody("""{"sessionExerciseId":"${state.sessionExerciseId}","helpLevel":"PROMPT"}""") }.also { assertEquals(it.bodyAsText(), HttpStatusCode.OK, it.status) }
+        clock.now = clock.now.plusSeconds(90)
+        for (option in exercise.options) {
+            val answer = client.post("$base/answer") { bearer(childToken)
+                jsonBody("""{"sessionExerciseId":"${state.sessionExerciseId}","selectedOptionId":"${option.id}","clientEventId":"${java.util.UUID.randomUUID()}"}""") }
+            assertEquals(HttpStatusCode.OK, answer.status)
+            if (json.decodeFromString<kz.oyla.server.model.dto.AnswerExerciseResponse>(answer.bodyAsText()).isCorrect) break
+        }
+        assertEquals(HttpStatusCode.NoContent, client.post("/api/v1/sessions/${lesson.sessionId}/complete") { bearer(lesson.sessionToken) }.status)
+        assertEquals(HttpStatusCode.OK, client.post("/api/v1/sessions/${lesson.sessionId}/skill-marks") { bearer(lesson.sessionToken)
+            jsonBody("""{"marks":[${mark("1272", 3)},${mark("1284", 0)}]}""") }.status)
+
+        val past = lessons().single()
+        assertEquals("Лишнее", past.name); assertEquals("Айгерим", past.specialistName)
+        assertEquals(listOf("SOLVED", "NOT_REACHED", "NOT_REACHED"), past.games.map { it.result })
+        assertEquals(kz.oyla.server.model.HelpLevel.PROMPT, past.games.first().helpLevel)
+        assertEquals(90_000, past.durationMs)
+        assertEquals(listOf(Triple("1272", 1, 3)), past.grown.map { Triple(it.code, it.from, it.to) })
+        assertEquals(listOf(Triple(odd.id, 2, 1), Triple(memory.id, 1, 2)), past.items.map { Triple(it.exerciseId, it.count, it.level) })
+
+        // Marks set later do not rewrite what that lesson gave.
+        clock.now = clock.now.plusSeconds(60)
+        saveSkills(tablet, child.id, """{"specialistId":"$specialistId","marks":[${mark("1272", 4)}]}""")
+        assertEquals(listOf(1 to 3), lessons().single().grown.map { it.from to it.to })
+    }
+
+    private fun mark(code: String, score: Int) = """{"skillId":"${skill(code)}","score":$score}"""
+    private suspend fun ApplicationTestBuilder.createSpecialist(token: String): String =
+        json.decodeFromString<kz.oyla.server.model.dto.SpecialistDto>(client.post("/api/v1/specialists") { bearer(token); jsonBody("""{"firstName":"Айгерим"}""") }.bodyAsText()).id
+    private suspend fun ApplicationTestBuilder.saveSkills(tablet: kz.oyla.server.model.dto.ActivateDeviceResponse, childId: String, body: String): HttpResponse =
+        client.post("/api/v1/device-data/children/$childId/skills") { bearer(tablet.deviceToken); jsonBody(body) }
 
     private suspend fun ApplicationTestBuilder.activateDevice(token: String, name: String, role: String, uid: String): kz.oyla.server.model.dto.ActivateDeviceResponse {
         val code = json.decodeFromString<kz.oyla.server.model.dto.CreateActivationCodeResponse>(client.post("/api/v1/devices/activation-codes") { bearer(token); jsonBody("""{"deviceName":"$name","deviceRole":"$role"}""") }.bodyAsText())

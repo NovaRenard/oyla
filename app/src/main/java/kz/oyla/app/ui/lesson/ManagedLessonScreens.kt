@@ -127,7 +127,9 @@ fun ChildIdleScreen(viewModel: ChildAssignmentViewModel, onAssigned: (kz.oyla.ap
         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
         Text("● Подключено", color = MaterialTheme.colorScheme.primary, fontSize = 18.sp)
         state.errorMessage?.let { Text(it, color = OylaTextMuted, textAlign = TextAlign.Center) }
-    } }
+    }
+        kz.oyla.app.ui.components.UpdatePill(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 20.dp), forAdults = true)
+    }
 }
 
 @Composable

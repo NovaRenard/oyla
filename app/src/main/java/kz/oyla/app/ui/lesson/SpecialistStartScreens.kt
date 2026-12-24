@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kz.oyla.app.R
+import kz.oyla.app.ui.components.UpdatePill
 import kz.oyla.app.ui.theme.LoopingScene
 import kz.oyla.app.ui.theme.Oyla
 
@@ -80,7 +81,10 @@ internal fun StartScreen(state: ManagedLessonLaunchState, viewModel: ManagedLess
         val panel = (maxWidth * 0.40f).coerceIn(300.dp, 460.dp)
         LoopingScene(R.raw.oylik_home_loop, R.drawable.oylik_home_poster, Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 28.dp, vertical = 20.dp)) {
-            Text("Ойла", color = Oyla.Ink, fontSize = 34.sp, fontWeight = FontWeight.Black, lineHeight = 38.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Ойла", color = Oyla.Ink, fontSize = 34.sp, fontWeight = FontWeight.Black, lineHeight = 38.sp)
+                UpdatePill()
+            }
             Row(Modifier.align(Alignment.TopEnd), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 TabletPicker(state, viewModel)
                 Box(Modifier.size(48.dp).clip(CircleShape).background(Meadow.Paper).clickable(role = Role.Button, onClick = onOpenSettings), contentAlignment = Alignment.Center) {

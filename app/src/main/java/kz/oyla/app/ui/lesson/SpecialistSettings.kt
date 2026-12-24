@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +60,7 @@ import kotlin.math.roundToInt
 import kz.oyla.app.BuildConfig
 import kz.oyla.app.R
 import kz.oyla.app.data.local.LessonComfort
+import kz.oyla.app.data.update.AppUpdater
 import kz.oyla.app.ui.session.rememberExerciseAudioPlayer
 import kz.oyla.app.ui.theme.Oyla
 
@@ -147,10 +149,29 @@ private fun Calm(comfort: LessonComfort, onComfort: (LessonComfort) -> Unit) = S
 @Composable
 private fun About(centerName: String, deviceName: String, onChangeMode: (() -> Unit)?, onChangePin: (() -> Unit)?) = Sheet(Icons.Rounded.Info, "Об Ойле", Meadow.Honey) {
     Note("$centerName · $deviceName\nВерсия ${BuildConfig.VERSION_NAME}")
+    if (AppUpdater.enabled) Update()
     if (onChangeMode != null || onChangePin != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         onChangeMode?.let { Choice("Сменить режим", false, it) }
         onChangePin?.let { Choice("Сменить PIN", false, it) }
     }
+}
+
+@Composable
+private fun Update() {
+    val context = LocalContext.current
+    val update by AppUpdater.state.collectAsState()
+    val version = update.release?.versionName
+    val progress = update.progress
+    (update.error ?: when {
+        update.installing -> "Готовим установку…"
+        update.file != null -> "Версия $version скачана"
+        version != null -> "Скачиваем версию $version" + (progress?.let { ", ${(it * 100).toInt()}%" } ?: "…")
+        update.checking -> "Проверяем…"
+        update.checked -> "Это последняя версия"
+        else -> null
+    })?.let { Note(it) }
+    if (update.file != null) Choice("Обновить", true) { AppUpdater.install(context) }
+    else if (version == null) Choice("Проверить обновления", false) { AppUpdater.check(context, byHand = true) }
 }
 
 /** A paper sheet with a round icon and a heading. */

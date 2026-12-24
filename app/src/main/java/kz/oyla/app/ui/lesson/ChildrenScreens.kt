@@ -153,12 +153,14 @@ private fun ChildCard(child: DeviceCatalogChild, state: ManagedLessonLaunchState
     val friend = ChildFriend.of(child)
     val small = height < 180.dp
     val last = state.lastLessons[child.id]?.startedAt
+    val goals = state.flowers[child.id]?.goals ?: 0
     Puffy(onClick, Modifier.fillMaxWidth(), height, friend.face, friend.edge, 32.dp, 9.dp) {
         Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
             FriendAvatar(child, height * if (small) 0.5f else 0.55f)
             Text("${child.firstName} ${child.lastName?.take(1)?.let { "$it." }.orEmpty()}".trim(), color = Oyla.Ink, fontSize = if (small) 19.sp else 22.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // Over the open keyboard the card is low: the name matters more than the date.
-            if (!small) Text(last?.let { "играли ${hubShortDate(it)}" } ?: "первая игра", color = Oyla.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            if (!small) Text(listOfNotNull(goals.takeIf { it > 0 }?.let { "$it ${goalsWord(it)}" }, last?.let { "играли ${hubShortDate(it)}" } ?: "первая игра").joinToString(", "),
+                color = Oyla.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

@@ -336,15 +336,15 @@ class SkillService(
     }
     private fun String.toUuid(message: String): UUID = runCatching { UUID.fromString(trim()) }.getOrElse { throw ApiException.validation(message) }
 
-    private companion object {
-        const val MaxExerciseSkills = 8
+    companion object {
         const val MaxActiveGoals = 10
-        const val ExercisesPerGoal = 2
-        const val MaxGoalPlanTasks = 12
-        val RuDate: java.time.format.DateTimeFormatter = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy")
-        val editorRoles = setOf(MembershipRole.OWNER, MembershipRole.ADMIN, MembershipRole.METHODIST)
-        val managementRoles = setOf(MembershipRole.OWNER, MembershipRole.ADMIN)
-        fun exerciseNotFound() = ApiException.notFound("Упражнение не найдено")
-        fun assessmentNotFound() = ApiException.skillAssessmentNotFound()
+        private const val MaxExerciseSkills = 8
+        private const val ExercisesPerGoal = 2
+        private const val MaxGoalPlanTasks = 12
+        private val RuDate: java.time.format.DateTimeFormatter = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy")
+        private val editorRoles = setOf(MembershipRole.OWNER, MembershipRole.ADMIN, MembershipRole.METHODIST)
+        private val managementRoles = setOf(MembershipRole.OWNER, MembershipRole.ADMIN)
+        private fun exerciseNotFound() = ApiException.notFound("Упражнение не найдено")
+        private fun assessmentNotFound() = ApiException.skillAssessmentNotFound()
     }
 }

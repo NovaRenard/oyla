@@ -269,6 +269,17 @@ fun Route.saasRoutes(service: SaasService, lessons: LessonService, content: Cont
                 val device = call.devicePrincipal().device
                 call.respond(skills.deviceProfile(service.specialistDeviceCenter(device), call.uuidParameter("childId")))
             }
+            post("/children/{childId}/skills") {
+                val device = call.devicePrincipal().device
+                val centerId = service.specialistDeviceCenter(device)
+                val childId = call.uuidParameter("childId")
+                val (crm, message) = marks.saveByHand(centerId, childId, call.receive<kz.oyla.server.model.dto.SaveChildSkillsRequest>())
+                call.respond(kz.oyla.server.model.dto.ChildSkillsSavedDto(skills.deviceProfile(centerId, childId), crm, message))
+            }
+            get("/children/{childId}/lessons") {
+                val device = call.devicePrincipal().device
+                call.respond(marks.childLessons(service.specialistDeviceCenter(device), call.uuidParameter("childId")))
+            }
             get("/children-flowers") {
                 val device = call.devicePrincipal().device
                 val centerId = service.specialistDeviceCenter(device)

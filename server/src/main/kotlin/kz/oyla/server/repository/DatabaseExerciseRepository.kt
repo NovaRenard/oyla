@@ -142,6 +142,15 @@ class DatabaseExerciseRepository : ExerciseRepository {
         }
     }
 
+    override suspend fun findSessionAttempts(sessionId: UUID): List<ExerciseAttemptRecord> = database {
+        connection.prepareStatement(
+            "SELECT a.* FROM attempts a JOIN session_exercises se ON se.id = a.session_exercise_id WHERE se.session_id = ? ORDER BY a.attempt_number"
+        ).use { statement ->
+            statement.setObject(1, sessionId)
+            statement.executeQuery().use { result -> buildList { while (result.next()) add(result.toExerciseAttemptRecord()) } }
+        }
+    }
+
     override suspend fun countAttempts(sessionExerciseId: UUID): Int = count(
         "SELECT COUNT(*) FROM attempts WHERE session_exercise_id = ?", sessionExerciseId
     )

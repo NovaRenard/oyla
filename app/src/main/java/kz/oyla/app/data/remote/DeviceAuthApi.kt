@@ -57,6 +57,9 @@ interface DeviceAuthGateway {
     suspend fun goalPlan(deviceToken: String, childId: String): NetworkResult<GoalPlan> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
     /** The child's whole ABLLS map with scores; 404 on servers without it. */
     suspend fun childSkills(deviceToken: String, childId: String): NetworkResult<kz.oyla.app.data.remote.dto.ChildSkillProfile> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
+    /** Marks and goals set by hand in the profile; 404 or 405 without an error code on servers that cannot save them yet. */
+    suspend fun saveChildSkills(deviceToken: String, childId: String, request: kz.oyla.app.data.remote.dto.SaveChildSkillsRequest): NetworkResult<kz.oyla.app.data.remote.dto.ChildSkillsSaved> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
+    suspend fun childLessons(deviceToken: String, childId: String): NetworkResult<List<kz.oyla.app.data.remote.dto.ChildLesson>> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
     suspend fun childrenFlowers(deviceToken: String): NetworkResult<List<kz.oyla.app.data.remote.dto.ChildFlower>> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
     suspend fun updateTemplate(deviceToken: String, templateId: String, request: SaveDeviceTemplateRequest): NetworkResult<DeviceLessonTemplate> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
     suspend fun deleteTemplate(deviceToken: String, templateId: String, specialistId: String): NetworkResult<Unit> = NetworkResult.HttpError(501, "NOT_IMPLEMENTED", "Недоступно")
@@ -134,6 +137,14 @@ class DeviceAuthApiClient(
 
     override suspend fun childSkills(deviceToken: String, childId: String): NetworkResult<kz.oyla.app.data.remote.dto.ChildSkillProfile> = authenticated(deviceToken) {
         getWithRetry("/api/v1/device-data/children/$childId/skills")
+    }
+
+    override suspend fun saveChildSkills(deviceToken: String, childId: String, request: kz.oyla.app.data.remote.dto.SaveChildSkillsRequest): NetworkResult<kz.oyla.app.data.remote.dto.ChildSkillsSaved> = authenticated(deviceToken) {
+        requestJson(HttpMethod.Post, "/api/v1/device-data/children/$childId/skills", request)
+    }
+
+    override suspend fun childLessons(deviceToken: String, childId: String): NetworkResult<List<kz.oyla.app.data.remote.dto.ChildLesson>> = authenticated(deviceToken) {
+        getWithRetry("/api/v1/device-data/children/$childId/lessons")
     }
 
     override suspend fun childrenFlowers(deviceToken: String): NetworkResult<List<kz.oyla.app.data.remote.dto.ChildFlower>> = authenticated(deviceToken) {

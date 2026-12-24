@@ -46,6 +46,34 @@ import kotlinx.serialization.Serializable
     val crmLinked: Boolean = false
 )
 
+/** Marks and goals the specialist changed in the child's profile; goals as differences, so those set on the web stay. */
+@Serializable data class SaveChildSkillsRequest(
+    val specialistId: String,
+    val marks: List<LessonMarkInput> = emptyList(),
+    val addGoals: List<String> = emptyList(),
+    val removeGoals: List<String> = emptyList()
+)
+
+/** The profile after saving; [crm] is SENT, NOT_LINKED, NOT_REQUESTED or FAILED. */
+@Serializable data class ChildSkillsSaved(val profile: ChildSkillProfile, val crm: String, val crmMessage: String? = null)
+
+/** One game of a past lesson; [result] is SOLVED, PLAYED (the whiteboard), SKIPPED or NOT_REACHED. */
+@Serializable data class ChildLessonGame(val title: String, val activityType: String, val result: String, val helpLevel: HelpLevel = HelpLevel.SELF) {
+    val done get() = result == "SOLVED" || result == "PLAYED"
+}
+
+@Serializable data class ChildLesson(
+    val id: String,
+    val name: String? = null,
+    val specialistName: String? = null,
+    val startedAt: String,
+    val durationMs: Long = 0,
+    val games: List<ChildLessonGame> = emptyList(),
+    val grown: List<GrownSkill> = emptyList(),
+    /** The lesson in the builder's shape, to run it again. */
+    val items: List<LessonPlanItemInput> = emptyList()
+)
+
 /** Mini flower for the children list: per domain the share of points the child has. */
 @Serializable data class ChildFlower(
     val childId: String,

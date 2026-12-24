@@ -65,6 +65,9 @@ class InMemoryExerciseRepository : ExerciseRepository {
     override suspend fun findAttempts(sessionExerciseId: UUID) = synchronized(this) {
         attempts.values.filter { it.sessionExerciseId == sessionExerciseId }.sortedBy { it.attemptNumber }
     }
+    override suspend fun findSessionAttempts(sessionId: UUID) = synchronized(this) {
+        attempts.values.filter { sessionExercises[it.sessionExerciseId]?.sessionId == sessionId }.sortedBy { it.attemptNumber }
+    }
     override suspend fun countAttempts(sessionExerciseId: UUID) = synchronized(this) {
         attempts.values.count { it.sessionExerciseId == sessionExerciseId }
     }
