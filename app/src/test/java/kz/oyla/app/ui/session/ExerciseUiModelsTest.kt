@@ -120,4 +120,22 @@ class ExerciseUiModelsTest {
         next.release()
         assertTrue(next.tryAcquire())
     }
+
+    @Test fun `letter games are answered as a choice or as a queue of moves`() {
+        listOf("FIRST_SOUND", "INSERT_LETTER", "SPLIT_CHOICE").forEach { assertTrue(it, it in PROMPTABLE_CHOICE_TYPES && it !in MULTI_STEP_TYPES) }
+        listOf("SPLIT_WORD", "FIND_WORDS", "SORT_LETTERS", "TOWERS").forEach { assertTrue(it, it in MULTI_STEP_TYPES && it !in PROMPTABLE_CHOICE_TYPES) }
+        assertTrue("SAY_WORD" in SPECIALIST_COMPLETED_TYPES && "SAY_WORD" !in MULTI_STEP_TYPES && "SAY_WORD" !in PROMPTABLE_CHOICE_TYPES)
+    }
+
+    @Test fun `a said word stays on the child screen for the celebration`() {
+        val say = ExerciseUiState(sessionExerciseId = "a", exercise = ExerciseUiModel("1", "Придумай слово", null, emptyList(), activityType = "SAY_WORD"))
+        assertEquals(say.exercise, say.exerciseKeptOnChange("a", "COMPLETED"))
+        assertEquals(null, say.exerciseKeptOnChange("b", "PENDING"))
+        assertEquals(null, say.copy(exercise = say.exercise?.copy(activityType = "WHITEBOARD")).exerciseKeptOnChange("a", "COMPLETED"))
+    }
+
+    @Test fun `photos of the first sound sheet are bundled`() {
+        listOf("photo_banana", "photo_rooster", "photo_wolf", "photo_goose", "photo_pumpkin", "photo_toad", "photo_queen").forEach { assertTrue(it, hasLocalExerciseDrawable(it)) }
+        assertFalse(hasLocalExerciseDrawable("photo_unknown"))
+    }
 }

@@ -341,7 +341,7 @@ class PostgresSaasIntegrationTest {
     @Test fun `V14 generated games are seeded and snapshot fresh variants from PostgreSQL`() = runBlocking {
         val content = DatabaseContentRepository(); val anyCenter = UUID.randomUUID()
         assertEquals(35, queryInt("SELECT COUNT(*) FROM content_exercises WHERE id::text BETWEEN '00000000-0000-0000-0000-000000000701' AND '00000000-0000-0000-0000-000000000799'"))
-        assertEquals(84, queryInt("SELECT COUNT(*) FROM content_exercises WHERE ownership = 'SYSTEM' AND game_config->>'generate' = 'true'")) // + V18 15
+        assertEquals(114, queryInt("SELECT COUNT(*) FROM content_exercises WHERE ownership = 'SYSTEM' AND game_config->>'generate' = 'true'")) // + V18 15 + V23 27 + V24 3
         assertEquals("Запомни и найди: фигуры", queryText("SELECT title FROM content_exercises WHERE id = '00000000-0000-0000-0000-000000000634'"))
         val arrows = checkNotNull(content.findExercise(UUID.fromString("00000000-0000-0000-0000-000000000793")))
         assertEquals(ActivityType.ARROWS, arrows.activityType); assertEquals(GameExerciseConfig(generate = true, level = 3), arrows.gameConfig)
@@ -349,7 +349,7 @@ class PostgresSaasIntegrationTest {
         listOf(906, 907, 908, 909).forEach { n ->
             val id = UUID.fromString("00000000-0000-0000-0000-000000000%03d".format(n))
             val first = contentService.snapshotTemplate(anyCenter, id); val second = contentService.snapshotTemplate(anyCenter, id)
-            assertTrue(first.exercises.size in 5..7)
+            assertTrue(first.exercises.size in if (n == 906) 10..10 else 5..7) // V24 added three towers to 906
             assertTrue(first.exercises.all { it.gameConfig?.generate == true })
             assertTrue(first.exercises.flatMap { it.options.map { option -> option.id } }.toSet().intersect(second.exercises.flatMap { it.options.map { option -> option.id } }.toSet()).isEmpty())
         }
@@ -374,6 +374,37 @@ class PostgresSaasIntegrationTest {
         val snapshot = ContentService(content, repository, LocalMediaStorage("build/integration-media"), clock)
             .snapshotTemplate(anyCenter, UUID.fromString("00000000-0000-0000-0000-000000000910"))
         assertEquals(15, snapshot.exercises.size); assertTrue(snapshot.exercises.all { it.gameConfig?.generate == true && it.options.isNotEmpty() })
+    }
+
+    @Test fun `V23 sound, letter and syllable games are seeded with skills and PHONETICS is three-coloured again`() = runBlocking {
+        val content = DatabaseContentRepository(); val anyCenter = UUID.randomUUID()
+        fun id(n: Int) = UUID.fromString("00000000-0000-0000-0000-%012d".format(n))
+        assertEquals(27, queryInt("SELECT COUNT(*) FROM content_exercises WHERE activity_type IN ('FIRST_SOUND', 'INSERT_LETTER', 'SPLIT_CHOICE', 'SPLIT_WORD', 'FIND_WORDS', 'SORT_LETTERS', 'SAY_WORD') AND ownership = 'SYSTEM'"))
+        assertEquals(GameExerciseConfig(groupLabels = listOf("Б", "П"), generate = true, level = 2), content.findExercise(id(1201))?.gameConfig)
+        assertEquals("Гласные раскрась красным, согласные — синим", content.findExercise(id(741))?.instructionText)
+        listOf(742, 743).forEach { assertEquals("Гласные — красным, твёрдые — синим, мягкие — зелёным", content.findExercise(id(it))?.instructionText) }
+        val skills = kz.oyla.server.repository.DatabaseSkillRepository()
+        listOf(1211 to ActivityType.FIRST_SOUND, 1221 to ActivityType.SPLIT_CHOICE, 1231 to ActivityType.SPLIT_WORD, 1241 to ActivityType.SAY_WORD, 1251 to ActivityType.INSERT_LETTER,
+            1261 to ActivityType.FIND_WORDS, 1271 to ActivityType.SORT_LETTERS).forEach { (n, type) ->
+            assertEquals(kz.oyla.server.model.SystemSkillCatalog.skillsByActivityType.getValue(type).map { it.id }.toSet(), skills.exerciseSkills(listOf(id(n)))[id(n)].orEmpty().toSet())
+        }
+        val service = ContentService(content, repository, LocalMediaStorage("build/integration-media"), clock)
+        assertEquals(listOf(8, 6, 9), (911..913).map { service.snapshotTemplate(anyCenter, id(it)).exercises.size })
+    }
+
+    @Test fun `V24 towers are seeded with skills at the end of the maths template`() = runBlocking {
+        val content = DatabaseContentRepository(); val anyCenter = UUID.randomUUID()
+        fun id(n: Int) = UUID.fromString("00000000-0000-0000-0000-%012d".format(n))
+        assertEquals(3, queryInt("SELECT COUNT(*) FROM content_exercises WHERE activity_type = 'TOWERS' AND ownership = 'SYSTEM'"))
+        val skills = kz.oyla.server.repository.DatabaseSkillRepository()
+        (1401..1403).forEachIndexed { index, n ->
+            assertEquals(GameExerciseConfig(generate = true, level = index + 1), content.findExercise(id(n))?.gameConfig)
+            assertEquals(kz.oyla.server.model.SystemSkillCatalog.skillsByActivityType.getValue(ActivityType.TOWERS).map { it.id }.toSet(), skills.exerciseSkills(listOf(id(n)))[id(n)].orEmpty().toSet())
+        }
+        val snapshot = ContentService(content, repository, LocalMediaStorage("build/integration-media"), clock).snapshotTemplate(anyCenter, id(906))
+        assertEquals(10, snapshot.exercises.size)
+        assertEquals((1401..1403).map { id(it).toString() }, snapshot.exercises.takeLast(3).map { it.sourceExerciseId })
+        assertEquals(listOf(listOf(1, 2, 3), listOf(1, 2, 3, 4, 5)), snapshot.exercises.takeLast(3).take(2).map { exercise -> exercise.options.map { it.sequenceIndex } })
     }
 
     @Test fun `whiteboard trace template round-trips through PostgreSQL and is constrained`() = runBlocking {

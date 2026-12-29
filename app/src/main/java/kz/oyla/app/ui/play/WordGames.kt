@@ -39,7 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import kz.oyla.app.ui.session.ExerciseOptionUiModel
 import kz.oyla.app.ui.session.ExerciseUiState
 
-private val LetterInks = listOf(Color(0xFF3E8EDE), Color(0xFFE5533D), Color(0xFF1E8A4C), Color(0xFFD9730D), Color(0xFF7B4FC9), Color(0xFF0E8C93))
+internal val LetterInks = listOf(Color(0xFF3E8EDE), Color(0xFFE5533D), Color(0xFF1E8A4C), Color(0xFFD9730D), Color(0xFF7B4FC9), Color(0xFF0E8C93))
 
 /* ---------- TYPE_WORD ---------- */
 
@@ -180,8 +180,9 @@ fun PhoneticsGame(state: ExerciseUiState, interactive: Boolean, specialistView: 
     var selected by remember(state.sessionExerciseId) { mutableStateOf<String?>(null) }
     val wrong = remember(state.sessionExerciseId) { mutableStateMapOf<String, Int>() }
     val layout = phoneticsLayout(letters.size, palette.size)
-    val paintable = letters.filter { it.groupKey in palette }
-    val done = paintable.isNotEmpty() && paintable.all { it.id in colored }
+    // Ь and Ъ (group "N") are no sounds: grey, never painted and never waited for.
+    val paintable = phoneticsPaintable(letters, palette)
+    val done = allDone(paintable, colored)
     fun paint(letter: ExerciseOptionUiModel, color: String) {
         if (letter.id in colored || letter.groupKey !in palette) return
         onMove(letter.id, color)

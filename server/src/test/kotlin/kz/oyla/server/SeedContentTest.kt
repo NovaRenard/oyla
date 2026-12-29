@@ -59,7 +59,7 @@ class SeedContentTest {
 
     @Test fun `every SYSTEM exercise passes the type-specific validation rules`() = runBlocking {
         val system = systemExercises()
-        assertEquals(109, system.size) // V8 5 + V11 6 + V12 4 + V13 44 + V14 35 + V18 15
+        assertEquals(139, system.size) // V8 5 + V11 6 + V12 4 + V13 44 + V14 35 + V18 15 + V23 27 + V24 3
         system.forEach { exercise ->
             val error = runCatching { service.validateDefinition(exercise.activityType, exercise.options, exercise.whiteboardConfig, exercise.gameConfig) }.exceptionOrNull()
             assertNull("${exercise.id} «${exercise.title}» is invalid: ${(error as? ApiException)?.clientMessage}", error)
@@ -204,7 +204,7 @@ class SeedContentTest {
         val names = mapOf(906 to "Математика", 907 to "Буквы и слова", 908 to "Внимание и логика", 909 to "Перетаскивание")
         names.forEach { (n, name) ->
             val template = checkNotNull(repository.findTemplate(id(n)))
-            assertEquals(name, template.name); assertTrue(template.items.size in 5..7)
+            assertEquals(name, template.name); assertTrue(template.items.size in if (n == 906) 10..10 else 5..7) // V24 added three towers to 906
             val types = template.items.map { checkNotNull(repository.findExercise(it.exerciseId)).activityType }
             assertTrue(name, types.any { it.name in NewTypeNames } && types.any { it.name !in NewTypeNames })
         }
@@ -239,14 +239,79 @@ class SeedContentTest {
         assertEquals(List(3) { ActivityType.CLOCK }, snapshot.filter { it.correctOptionId != null }.map { it.activityType })
     }
 
+    // ---------- V23 sounds, letters, syllables ----------
+
+    @Test fun `V23 seeds three levels of every game, six letter pairs and three templates`() = runBlocking {
+        val v23 = systemExercises().filter { it.activityType.name in V23Firsts.keys }.sortedBy { it.id }
+        assertEquals(27, v23.size)
+        V23Firsts.forEach { (type, first) ->
+            val levels = v23.filter { it.activityType.name == type && it.id in (first..first + 2).map { n -> id(n) } }
+            assertEquals(type, (1..3).map { GameExerciseConfig(generate = true, level = it) }, levels.map { it.gameConfig })
+        }
+        val pairs = (1201..1206).map { checkNotNull(repository.findExercise(id(it))) }
+        assertEquals(PicturePool.FirstSoundPairs.map { GameExerciseConfig(groupLabels = it.toList(), generate = true, level = 2) }, pairs.map { it.gameConfig })
+        assertEquals(PicturePool.FirstSoundPairs.map { (a, b) -> "Первый звук: $a или $b" }, pairs.map { it.title })
+        v23.forEach { assertTrue(it.title, it.options.isEmpty() && it.instructionText.length <= 80) }
+        mapOf(911 to "Первый звук", 912 to "Слоги", 913 to "Правописание").forEach { (n, name) ->
+            val template = checkNotNull(repository.findTemplate(id(n))); assertEquals(name, template.name)
+            assertEquals(template.items.size, service.snapshotTemplate(center, template.id).exercises.size)
+        }
+        // PHONETICS is three-coloured again from level 2 on.
+        assertEquals("Гласные раскрась красным, согласные — синим", repository.findExercise(id(741))?.instructionText)
+        assertEquals("Раскрась звуки: твёрдые и мягкие", repository.findExercise(id(742))?.title)
+        listOf(742, 743).forEach { assertEquals("Гласные — красным, твёрдые — синим, мягкие — зелёным", repository.findExercise(id(it))?.instructionText) }
+    }
+
+    @Test fun `the V23 migration says exactly what the in-memory content does`() = runBlocking {
+        val sql = requireNotNull(javaClass.classLoader.getResource("db/migration/V23__sounds_letters_syllables.sql")).readText()
+        ActivityType.entries.filter { it != ActivityType.TOWERS }.forEach { assertTrue("CHECK misses $it", sql.substringBefore("UPDATE").contains("'$it'")) }
+        val exercises = Regex("""\('([0-9a-f-]{36})',NULL,NULL,'SYSTEM','(\w+)','([^']+)','([^']+)',NULL,'ACTIVE',NOW\(\),NOW\(\),'(\{.*?})'::jsonb\)""").findAll(sql).map { it.groupValues.drop(1) }.toList()
+        assertEquals(27, exercises.size)
+        exercises.forEach { (id, type, title, instruction, config) ->
+            val stored = checkNotNull(repository.findExercise(UUID.fromString(id)))
+            assertEquals(listOf(type, title, instruction), listOf(stored.activityType.name, stored.title, stored.instructionText))
+            assertEquals(stored.gameConfig, Json.decodeFromString<GameExerciseConfig>(config))
+        }
+        val templates = Regex("""\('([0-9a-f-]{36})',NULL,'SYSTEM','([^']+)','([^']+)','ACTIVE',NOW\(\),NOW\(\)\)""").findAll(sql).map { it.groupValues.drop(1) }.toList()
+        assertEquals(3, templates.size)
+        templates.forEach { (id, name, description) -> repository.findTemplate(UUID.fromString(id))!!.let { assertEquals(listOf(name, description), listOf(it.name, it.description)) } }
+        val items = Regex("""\('([0-9a-f-]{36})','([0-9a-f-]{36})','([0-9a-f-]{36})',(\d+)\)""").findAll(sql).map { it.groupValues.drop(1) }.toList()
+        val expected = templates.flatMap { (id) -> repository.findTemplate(UUID.fromString(id))!!.items.map { listOf(it.id.toString(), id, it.exerciseId.toString(), it.position.toString()) } }
+        assertEquals(expected, items)
+    }
+
+    @Test fun `the V24 migration says exactly what the in-memory content does`() = runBlocking {
+        fun migration(name: String) = requireNotNull(javaClass.classLoader.getResource("db/migration/$name")).readText()
+        val sql = migration("V24__towers.sql")
+        ActivityType.entries.forEach { assertTrue("CHECK misses $it", sql.substringBefore("INSERT INTO").contains("'$it'")) }
+        val exercises = Regex("""\('([0-9a-f-]{36})',NULL,NULL,'SYSTEM','(\w+)','([^']+)','([^']+)',NULL,'ACTIVE',NOW\(\),NOW\(\),'(\{.*?})'::jsonb\)""").findAll(sql).map { it.groupValues.drop(1) }.toList()
+        assertEquals((1401..1403).map { id(it).toString() }, exercises.map { it[0] })
+        exercises.forEachIndexed { index, (id, type, title, instruction, config) ->
+            val stored = checkNotNull(repository.findExercise(UUID.fromString(id)))
+            assertEquals(ActivityType.TOWERS, stored.activityType); assertTrue(stored.options.isEmpty())
+            assertEquals(listOf(type, title, instruction), listOf(stored.activityType.name, stored.title, stored.instructionText))
+            assertEquals(GameExerciseConfig(generate = true, level = index + 1), stored.gameConfig)
+            assertEquals(stored.gameConfig, Json.decodeFromString<GameExerciseConfig>(config))
+        }
+        // «Математика» is V14's seven items and then the towers.
+        val item = Regex("""\('([0-9a-f-]{36})',\s*'([0-9a-f-]{36})',\s*'([0-9a-f-]{36})',\s*(\d+)\)""")
+        val maths = checkNotNull(repository.findTemplate(id(906)))
+        val added = item.findAll(sql).map { it.groupValues.drop(1) }.toList()
+        assertEquals(3, added.size)
+        assertEquals(maths.items.map { listOf(it.id.toString(), maths.id.toString(), it.exerciseId.toString(), it.position.toString()) },
+            item.findAll(migration("V14__generated_games.sql")).map { it.groupValues.drop(1) }.filter { it[1] == maths.id.toString() }.toList() + added)
+        assertEquals(10, service.snapshotTemplate(center, maths.id).exercises.size)
+    }
+
     @Test fun `every generated SYSTEM exercise generates valid variants with APK pictures only`() = runBlocking {
         val generated = systemExercises().filter { it.gameConfig?.generate == true }
-        assertEquals(84, generated.size)
+        assertEquals(114, generated.size)
         generated.forEach { exercise ->
             repeat(25) { seed ->
                 val variant = GameGenerator.generate(exercise.activityType, exercise.gameConfig!!, Random(seed))
                 val keys = variant.options.mapNotNull { it.localImageAssetKey } + listOfNotNull(variant.gameConfig.imageAssetKey) + variant.gameConfig.requirements.map { it.imageAssetKey }
-                keys.forEach { assertTrue("${exercise.title}: $it is not shipped in the APK", it in ApkPictureKeys || it == GameGenerator.CandyKey || it in DayEventKeys) }
+                keys.forEach { assertTrue("${exercise.title}: $it is not shipped in the APK", it in ApkPictureKeys || it == GameGenerator.CandyKey || it in DayEventKeys ||
+                    exercise.activityType == ActivityType.FIRST_SOUND && PicturePool.isExtended(it)) }
                 if (exercise.activityType == ActivityType.COUNT || exercise.activityType == ActivityType.ODD_ONE || exercise.activityType == ActivityType.REMEMBER ||
                     exercise.activityType == ActivityType.CLOCK || exercise.activityType.name in NewTypeNames.take(3))
                     assertEquals(exercise.title, 1, variant.options.count { it.id == variant.correctOptionId })
@@ -336,6 +401,8 @@ class SeedContentTest {
     private companion object {
         val NewTypeNames = listOf("MATH", "PAIRS", "PARTS", "TYPE_WORD", "PHONETICS", "LABEL_SCENE", "BASKET", "CATEGORY_HOUSE", "MISSING", "PARKING", "ARROWS")
         val V18TypeNames = listOf("HEIGHTS", "CLOCK", "SEQUENCE", "DIRECTIONS", "GRID_MATH")
+        /** Type → its level-1 exercise. */
+        val V23Firsts = linkedMapOf("FIRST_SOUND" to 1211, "SPLIT_CHOICE" to 1221, "SPLIT_WORD" to 1231, "SAY_WORD" to 1241, "INSERT_LETTER" to 1251, "FIND_WORDS" to 1261, "SORT_LETTERS" to 1271)
         /** SEQUENCE cards: new vector drawables of the Android app (docs/game-generation-contract.md, section 5). */
         val DayEventKeys = listOf("wake", "wash", "breakfast", "walk", "lunch", "play", "dinner", "sleep").map { "exercise_day_$it" }.toSet()
         val SoundByAudio =mapOf("exercise_sound_r" to "р", "exercise_sound_l" to "л", "exercise_sound_s" to "с", "exercise_sound_sh" to "ш")

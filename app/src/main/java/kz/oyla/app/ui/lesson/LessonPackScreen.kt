@@ -121,6 +121,13 @@ internal fun gamePicture(type: String): Int = when (type) {
     "SEQUENCE" -> R.drawable.game_sequence
     "DIRECTIONS" -> R.drawable.game_directions
     "GRID_MATH" -> R.drawable.game_grid_math
+    // No pictures of their own yet: the closest existing ones.
+    "FIRST_SOUND" -> R.drawable.game_phonetics
+    "INSERT_LETTER" -> R.drawable.game_word_build
+    "SPLIT_CHOICE", "SPLIT_WORD", "SAY_WORD" -> R.drawable.game_syllables
+    "FIND_WORDS" -> R.drawable.game_label_scene
+    "SORT_LETTERS" -> R.drawable.game_sort
+    "TOWERS" -> R.drawable.game_count
     else -> R.drawable.game_single_choice
 }
 
@@ -153,6 +160,14 @@ internal fun gameAction(type: String): String = when (type) {
     "SEQUENCE" -> "Раскладывает день по порядку"
     "DIRECTIONS" -> "Соединяет стрелку с машинкой"
     "GRID_MATH" -> "Складывает два узора"
+    "FIRST_SOUND" -> "Слышит, с какого звука слово"
+    "INSERT_LETTER" -> "Вставляет пропущенную букву"
+    "SPLIT_CHOICE" -> "Находит, где слоги разделены верно"
+    "SPLIT_WORD" -> "Делит слово на слоги"
+    "FIND_WORDS" -> "Находит слова с нужной буквой"
+    "SORT_LETTERS" -> "Раскладывает слова по буквам"
+    "SAY_WORD" -> "Придумывает слово и говорит вслух"
+    "TOWERS" -> "Ставит столько кубиков, сколько на цифре"
     else -> "Выбирает нужную картинку"
 }
 

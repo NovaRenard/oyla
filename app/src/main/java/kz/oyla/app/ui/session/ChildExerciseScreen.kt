@@ -104,6 +104,7 @@ fun ChildExerciseScreen(
                     onChoice = viewModel::submitAnswer,
                     onMove = viewModel::submitGameAnswer,
                     onListen = viewModel::repeatInstruction,
+                    onSay = { word -> audio.play(null, null, viewModel.mediaToken, word) },
                     board = BoardActions(
                         onSelectTool = viewModel::selectWhiteboardTool, onSelectColor = viewModel::selectWhiteboardColor,
                         onSelectBrush = viewModel::selectWhiteboardBrush, onStrokeStart = viewModel::beginWhiteboardStroke,

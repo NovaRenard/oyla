@@ -70,7 +70,11 @@ export function ExerciseEditorPage() {
   const [level, setLevel] = useState(1); const [mathOp, setMathOp] = useState<GridMathOp>("+");
   useEffect(() => { if (existing.data) { setTitle(existing.data.title); setInstruction(existing.data.instructionText); setActivityType(existing.data.activityType); setAudioAssetId(existing.data.instructionAudioAssetId); setOptions(existing.data.options.map(toDraft)); if (existing.data.whiteboardConfig) setWhiteboard(existing.data.whiteboardConfig); if (existing.data.gameConfig?.level) setLevel(existing.data.gameConfig.level); if (existing.data.gameConfig?.mathOp) setMathOp(existing.data.gameConfig.mathOp as GridMathOp); } }, [existing.data]);
   // Generated games carry no cards: only the level (and the GRID_MATH operator) is stored, the server draws a variant per lesson.
-  const gameConfig = isCenterGenerated(activityType) ? { generate: true, level, mathOp: activityType === "GRID_MATH" ? mathOp : undefined } : undefined;
+  // A copy of an Oyla game may have its own letters, word or sound: the editor keeps them.
+  const kept = existing.data?.gameConfig;
+  const gameConfig = isCenterGenerated(activityType) ? { ...(kept && { groupLabels: kept.groupLabels, word: kept.word, operandA: kept.operandA, sound: kept.sound, imageAssetKey: kept.imageAssetKey }), generate: true, level, mathOp: activityType === "GRID_MATH" ? mathOp : undefined } : undefined;
+  // The standard text of a letter or syllable game is offered until the methodist writes their own.
+  const changeType = (type: ActivityType) => { setActivityType(type); setInstruction(current => !current || STANDARD_INSTRUCTION_TEXTS.includes(current) ? STANDARD_INSTRUCTIONS[type] ?? "" : current); };
   const save = useMutation({ mutationFn: () => isNew ? api.createExercise({ title, instructionText: instruction, activityType, instructionAudioAssetId: audioAssetId, options: activityType === "SINGLE_CHOICE" ? options : undefined, whiteboardConfig: activityType === "WHITEBOARD" ? whiteboard : undefined, gameConfig }) : api.updateExercise(exerciseId, { title, instructionText: instruction, instructionAudioAssetId: audioAssetId, options: activityType === "SINGLE_CHOICE" ? options : undefined, whiteboardConfig: activityType === "WHITEBOARD" ? whiteboard : undefined, gameConfig }), onSuccess: result => { cache.invalidateQueries({ queryKey: ["content-exercises"] }); cache.setQueryData(["content-exercise", result.id], result); navigate(`/content/exercises/${result.id}`); } });
   const archive = useMutation({ mutationFn: () => existing.data?.status === "ACTIVE" ? api.archiveExercise(exerciseId) : api.restoreExercise(exerciseId), onSuccess: result => { cache.setQueryData(["content-exercise", exerciseId], result); cache.invalidateQueries({ queryKey: ["content-exercises"] }); } });
   const duplicate = useMutation({ mutationFn: () => api.duplicateExercise(exerciseId), onSuccess: result => { cache.invalidateQueries({ queryKey: ["content-exercises"] }); navigate(`/content/exercises/${result.id}`); } });
@@ -80,8 +84,8 @@ export function ExerciseEditorPage() {
   const setCorrect = (index: number) => setOptions(current => current.map((option, i) => ({ ...option, isCorrect: i === index })));
   return <><Link className="back-link" to="/content/exercises">← К упражнениям</Link><div className="page-heading"><div><p className="eyebrow">Контент · {activityLabel(activityType)}</p><h1>{isNew ? "Новое упражнение" : readOnly ? existing.data?.title : "Редактор упражнения"}</h1><p className="muted">{activityType === "WHITEBOARD" ? "Совместная доска без автоматической проверки ответа." : isCenterGenerated(activityType) && !readOnly ? "Игра Oyla: картинки, числа и порядок подбираются заново для каждого занятия. Выберите уровень сложности." : isGameActivity(activityType) ? "Игровое упражнение Oyla. Его состав настраивается в библиотеке Oyla; здесь можно добавить его в шаблон занятия." : "От 2 до 6 вариантов и ровно один правильный ответ."}</p></div>{readOnly && <button className="primary-button" onClick={() => duplicate.mutate()}>Создать копию</button>}</div>
     {!isNew && existing.data && <ExerciseSkillsPanel exercise={existing.data} />}
-    <section className="panel narrow"><div className="form-grid">{isNew && <label className="field"><span>Тип упражнения</span><select value={activityType} onChange={event => setActivityType(event.target.value as ActivityType)}><option value="SINGLE_CHOICE">Выбор картинки</option><option value="WHITEBOARD">Белая доска</option><optgroup label="Игры: вариант составляется автоматически">{CENTER_GENERATED_TYPES.map(type => <option key={type} value={type}>{activityTypeLabel(type)}</option>)}</optgroup></select></label>}<label className="field"><span>Название</span><input disabled={readOnly} value={title} onChange={event => setTitle(event.target.value)} /></label><label className="field"><span>Инструкция</span><textarea disabled={readOnly} value={instruction} onChange={event => setInstruction(event.target.value)} rows={3} /></label><label className="field"><span>Аудио инструкции (необязательно)</span>{audioAssetId ? <span className="inline-note">Аудио загружено · <button className="text-button" disabled={readOnly} onClick={() => setAudioAssetId(undefined)}>убрать</button></span> : <input disabled={readOnly || uploading === "audio"} type="file" accept="audio/mpeg,audio/mp4,audio/aac,audio/ogg,audio/wav" onChange={event => void upload("audio", event.target.files?.[0])} />}</label></div>
-      {activityType === "SINGLE_CHOICE" ? <><h2>Варианты ответа</h2><div className="content-options">{options.map((option, index) => <div className="content-option" key={option.id ?? index}><strong>{index + 1}.</strong><div className="option-image">{option.imageUrl ? <PrivateMediaImage url={option.imageUrl} alt={option.label || "Вариант"} /> : <span>Нет изображения</span>}<input disabled={readOnly || uploading === index} type="file" accept="image/jpeg,image/png,image/webp" onChange={event => void upload(index,event.target.files?.[0])} /></div><label className="field"><span>Название</span><input disabled={readOnly} value={option.label} onChange={event => setOptions(current => current.map((item, i) => i === index ? { ...item, label: event.target.value } : item))} /></label><label className="correct-choice"><input disabled={readOnly} type="radio" checked={option.isCorrect} onChange={() => setCorrect(index)} /> Правильный</label>{!readOnly && options.length > 2 && <button className="text-button danger-text" onClick={() => setOptions(current => current.filter((_, i) => i !== index))}>Удалить</button>}</div>)}</div>{!readOnly && options.length < 6 && <button className="secondary-button" onClick={() => setOptions(current => [...current, { label: "", isCorrect: false }])}>+ Добавить вариант</button>}</> : activityType === "WHITEBOARD" ? <WhiteboardEditor config={whiteboard} readOnly={readOnly} uploading={uploading} onUpload={file => void upload("background", file)} onChange={setWhiteboard} /> : isCenterGenerated(activityType) && !readOnly ? <GeneratedGameEditor type={activityType} level={level} mathOp={mathOp} onLevel={setLevel} onMathOp={setMathOp} /> : <GameExercisePreview exercise={existing.data} />}
+    <section className="panel narrow"><div className="form-grid">{isNew && <label className="field"><span>Тип упражнения</span><select value={activityType} onChange={event => changeType(event.target.value as ActivityType)}><option value="SINGLE_CHOICE">Выбор картинки</option><option value="WHITEBOARD">Белая доска</option><optgroup label="Игры: вариант составляется автоматически">{CENTER_GENERATED_TYPES.map(type => <option key={type} value={type}>{activityTypeLabel(type)}</option>)}</optgroup></select></label>}<label className="field"><span>Название</span><input disabled={readOnly} value={title} onChange={event => setTitle(event.target.value)} /></label><label className="field"><span>Инструкция</span><textarea disabled={readOnly} value={instruction} onChange={event => setInstruction(event.target.value)} rows={3} /></label><label className="field"><span>Аудио инструкции (необязательно)</span>{audioAssetId ? <span className="inline-note">Аудио загружено · <button className="text-button" disabled={readOnly} onClick={() => setAudioAssetId(undefined)}>убрать</button></span> : <input disabled={readOnly || uploading === "audio"} type="file" accept="audio/mpeg,audio/mp4,audio/aac,audio/ogg,audio/wav" onChange={event => void upload("audio", event.target.files?.[0])} />}</label></div>
+      {activityType === "SINGLE_CHOICE" ? <><h2>Варианты ответа</h2><div className="content-options">{options.map((option, index) => <div className="content-option" key={option.id ?? index}><strong>{index + 1}.</strong><div className="option-image">{option.imageUrl ? <PrivateMediaImage url={option.imageUrl} alt={option.label || "Вариант"} /> : <span>Нет изображения</span>}<input disabled={readOnly || uploading === index} type="file" accept="image/jpeg,image/png,image/webp" onChange={event => void upload(index,event.target.files?.[0])} /></div><label className="field"><span>Название</span><input disabled={readOnly} value={option.label} onChange={event => setOptions(current => current.map((item, i) => i === index ? { ...item, label: event.target.value } : item))} /></label><label className="correct-choice"><input disabled={readOnly} type="radio" checked={option.isCorrect} onChange={() => setCorrect(index)} /> Правильный</label>{!readOnly && options.length > 2 && <button className="text-button danger-text" onClick={() => setOptions(current => current.filter((_, i) => i !== index))}>Удалить</button>}</div>)}</div>{!readOnly && options.length < 6 && <button className="secondary-button" onClick={() => setOptions(current => [...current, { label: "", isCorrect: false }])}>+ Добавить вариант</button>}</> : activityType === "WHITEBOARD" ? <WhiteboardEditor config={whiteboard} readOnly={readOnly} uploading={uploading} onUpload={file => void upload("background", file)} onChange={setWhiteboard} /> : isCenterGenerated(activityType) && !readOnly ? <GeneratedGameEditor kept={kept} type={activityType} level={level} mathOp={mathOp} onLevel={setLevel} onMathOp={setMathOp} /> : <GameExercisePreview exercise={existing.data} />}
       {!readOnly && <div className="dialog-actions"><button className="primary-button" disabled={save.isPending || uploading !== null} onClick={() => save.mutate()}>{save.isPending ? "Сохраняем…" : "Сохранить"}</button><Link className="secondary-button" to="/content/exercises">Отмена</Link>{!isNew && <button className="text-button danger-text" disabled={archive.isPending} onClick={() => archive.mutate()}>{existing.data?.status === "ACTIVE" ? "Архивировать" : "Восстановить"}</button>}</div>}{save.error && <p className="form-error">{messageForError(save.error)}</p>}{archive.error && <p className="form-error">{messageForError(archive.error)}</p>}</section></>;
 }
 
@@ -116,33 +120,69 @@ function WhiteboardEditor({ config, readOnly, uploading, onUpload, onChange }: {
 const LEVEL_LABELS: Record<number, string> = { 1: "лёгкий", 2: "средний", 3: "сложный" };
 const CATEGORY_LABELS: Record<string, string> = { fruit: "Фрукты", vegetable: "Овощи", food: "Еда", animal: "Животные", transport: "Транспорт", thing: "Вещи", nature: "Природа" };
 
+const isLetterGame = (type: ActivityType) => STANDARD_INSTRUCTIONS[type] !== undefined;
+/** What a letter or syllable game always keeps, whatever its level (docs/game-generation-contract.md, section 6). */
+function letterFacts(type: ActivityType, config: GameExerciseConfig): string[] {
+  return [
+    config.groupLabels?.length ? `Буквы: ${config.groupLabels.join(", ")}` : undefined,
+    config.word ? `Слово: ${config.word}` : undefined,
+    config.sound ? `Буква в слове: ${config.sound}` : undefined,
+    type === "SAY_WORD" && config.operandA ? `Слогов: ${config.operandA}` : undefined,
+    type === "INSERT_LETTER" && config.word && config.operandA !== undefined ? `Пропущена буква: ${config.word[config.operandA]}` : undefined,
+    type === "FIRST_SOUND" && config.imageAssetKey ? "Картинка всегда одна и та же" : undefined,
+  ].filter((fact): fact is string => fact !== undefined);
+}
+
 /** Generated games have no fixed cards: the server draws a new variant for every lesson. */
-function GeneratedGameNote({ config }: { config: GameExerciseConfig }) {
+function GeneratedGameNote({ type, config }: { type: ActivityType; config: GameExerciseConfig }) {
   const facts = [
     `Уровень: ${LEVEL_LABELS[config.level ?? 1] ?? config.level}`,
     config.category ? `Тема: ${CATEGORY_LABELS[config.category] ?? config.category}` : undefined,
     config.mathOp ? `Действие: ${config.mathOp === "±" ? "плюс и минус" : config.mathOp === "-" ? "−" : config.mathOp}` : undefined,
-    config.sound ? `Звук: ${config.sound}` : undefined,
-    config.groupLabels?.length ? `Группы: ${config.groupLabels.join(" и ")}` : undefined,
+    config.sound && !isLetterGame(type) ? `Звук: ${config.sound}` : undefined,
+    config.groupLabels?.length && !isLetterGame(type) ? `Группы: ${config.groupLabels.join(" и ")}` : undefined,
+    ...(isLetterGame(type) ? letterFacts(type, config) : []),
   ].filter(Boolean);
   return <><p className="muted">Каждое занятие получает новый случайный вариант: картинки, числа и порядок подбираются автоматически.</p><ul>{facts.map(fact => <li key={fact}>{fact}</li>)}</ul></>;
 }
 
-/** What each level of the centre-created generated games gives the child (docs/game-generation-contract.md, section 5). */
+/** Standard texts; the server makes those of FIND_WORDS and SAY_WORD exact for every variant («…с мягким знаком»). */
+const STANDARD_INSTRUCTIONS: Partial<Record<ActivityType, string>> = {
+  FIRST_SOUND: "С какого звука начинается слово?",
+  INSERT_LETTER: "Какая буква пропущена?",
+  SPLIT_CHOICE: "Найди, где слово разделено на слоги правильно",
+  SPLIT_WORD: "Раздели слово на слоги: нажимай между буквами",
+  FIND_WORDS: "Найди все слова с этой буквой",
+  SORT_LETTERS: "Разложи слова по корзинам: смотри на выделенную букву",
+  SAY_WORD: "Придумай слово и скажи его вслух",
+  TOWERS: "Поставь столько кубиков, сколько показывает цифра",
+};
+const STANDARD_INSTRUCTION_TEXTS = Object.values(STANDARD_INSTRUCTIONS);
+
+/** What each level of the centre-created generated games gives the child (docs/game-generation-contract.md, sections 5 and 6). */
 const GENERATED_LEVEL_HINTS: Partial<Record<ActivityType, [string, string, string]>> = {
   HEIGHTS: ["3 ребёнка, рост заметно различается", "4–5 детей, рост может отличаться на одно деление", "6 детей, рост может отличаться на одно деление"],
   CLOCK: ["Целые часы", "Четверти часа: 00, 15, 30 и 45 минут", "Каждые 5 минут, варианты похожи на правильный"],
   SEQUENCE: ["3 дела из разных частей дня, время не показывается", "4 дела, время на карточках", "5 дел, бывают близкие по времени"],
   DIRECTIONS: ["4 машины: вверх, вниз, влево, вправо", "6 машин: добавляются две диагонали", "9 машин: все 8 направлений и одно повторное"],
   GRID_MATH: ["Поле 3×3, по 2–3 закрашенные клетки", "Поле 3×3, в первом узоре 3–5 клеток", "Поле 4×4, в первом узоре 4–7 клеток"],
+  FIRST_SOUND: ["2 буквы, которые звучат совсем по-разному", "2 похожие буквы: Б–П, В–Ф, Г–К, Д–Т, Ж–Ш, З–Ц", "4 буквы, две из них похожи"],
+  INSERT_LETTER: ["Выбор из Е и Ё", "Выбор из Ь и Ъ", "Выбор из Ь, Ъ, Е и Ё"],
+  SPLIT_CHOICE: ["Слова из 2 слогов", "Слова из 3 слогов", "Слова из 2 и 3 слогов вперемешку"],
+  SPLIT_WORD: ["Слова из 2 слогов", "Слова из 3 слогов", "Слова из 3 и 4 слогов"],
+  FIND_WORDS: ["6 слов, из них 3 с Ь или с Ъ", "8 слов, из них 4 нужных", "9 слов, из них 4 нужных"],
+  SORT_LETTERS: ["Е и Ё, 4 слова", "Ь и Ъ, 6 слов", "Ь, Ъ, Е и Ё, 8 слов"],
+  SAY_WORD: ["Слово из 2 слогов", "Слово из 3 слогов", "Слово с Ь или Ъ"],
+  TOWERS: ["Тарелки с цифрами 1, 2, 3 по порядку", "Тарелки с цифрами от 1 до 5 по порядку", "5 разных чисел от 1 до 10 вперемешку"],
 };
 
 /** Level (and GRID_MATH operator) of a generated game created by the centre. */
-function GeneratedGameEditor({ type, level, mathOp, onLevel, onMathOp }: { type: ActivityType; level: number; mathOp: GridMathOp; onLevel: (value: number) => void; onMathOp: (value: GridMathOp) => void }) {
+function GeneratedGameEditor({ type, level, mathOp, kept, onLevel, onMathOp }: { type: ActivityType; level: number; mathOp: GridMathOp; kept?: GameExerciseConfig; onLevel: (value: number) => void; onMathOp: (value: GridMathOp) => void }) {
+  const fixed = kept && isLetterGame(type) ? letterFacts(type, kept) : [];
   return <><h2>{activityTypeLabel(type)}</h2><div className="form-grid">
     <label className="field"><span>Уровень сложности</span><select value={level} onChange={event => onLevel(Number(event.target.value))}>{[1, 2, 3].map(value => <option key={value} value={value}>{value} — {LEVEL_LABELS[value]}</option>)}</select></label>
     {type === "GRID_MATH" && <label className="field"><span>Действие</span><select value={mathOp} onChange={event => onMathOp(event.target.value as GridMathOp)}>{GRID_MATH_OPS.map(op => <option key={op.value} value={op.value}>{op.label}</option>)}</select></label>}
-  </div><p className="muted">{GENERATED_LEVEL_HINTS[type]?.[level - 1]}</p><p className="muted">Каждое занятие получает новый случайный вариант.</p></>;
+  </div>{fixed.length > 0 ? <ul>{fixed.map(fact => <li key={fact}>{fact}</li>)}</ul> : <p className="muted">{GENERATED_LEVEL_HINTS[type]?.[level - 1]}</p>}<p className="muted">Каждое занятие получает новый случайный вариант.</p></>;
 }
 
 function GameExercisePreview({ exercise }: { exercise?: ContentExercise }) {
@@ -151,7 +191,7 @@ function GameExercisePreview({ exercise }: { exercise?: ContentExercise }) {
   const options = [...exercise.options].sort((a, b) => a.sortOrder - b.sortOrder);
   const groupLabel = (key?: string) => key === "A" ? config?.groupLabels?.[0] ?? "A" : key === "B" ? config?.groupLabels?.[1] ?? "B" : undefined;
   const mazeLabels: Record<string, string> = { wave: "Волна", zigzag: "Зигзаг", spiral: "Спираль" };
-  if (config?.generate) return <><h2>{activityTypeLabel(exercise.activityType)}</h2><GeneratedGameNote config={config} /></>;
+  if (config?.generate) return <><h2>{activityTypeLabel(exercise.activityType)}</h2><GeneratedGameNote type={exercise.activityType} config={config} /></>;
   return <><h2>{activityTypeLabel(exercise.activityType)}</h2>
     {exercise.activityType === "MAZE" && <p className="muted">Форма дорожки: {mazeLabels[config?.mazeLayout ?? ""] ?? config?.mazeLayout ?? "—"}</p>}
     {exercise.activityType === "REMEMBER" && <p className="muted">Картинка показывается {((config?.showTargetMs ?? 3000) / 1000).toLocaleString("ru-RU")} с</p>}

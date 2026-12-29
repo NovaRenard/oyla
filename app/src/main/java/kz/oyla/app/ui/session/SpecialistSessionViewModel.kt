@@ -428,7 +428,8 @@ class SpecialistSessionViewModel(
     /** Leaves the «Отправлено» screen. */
     fun clearMarksResult() { _uiState.value = SpecialistSessionUiState() }
 
-    fun completeWhiteboardExercise() = command("Не удалось завершить доску") { session, state ->
+    /** WHITEBOARD and SAY_WORD: the specialist says the task is done. */
+    fun completeWhiteboardExercise() = command("Не удалось завершить задание") { session, state ->
         val id = state.exercise.sessionExerciseId ?: return@command null
         repository.completeWhiteboardExercise(session, id).also { if (it is ExerciseActionResult.Success) applyStateSnapshot(it.value) }
     }

@@ -39,7 +39,7 @@ import kz.oyla.server.model.HelpLevel
     val position: Int,
     val title: String,
     val activityType: ActivityType,
-    /** SOLVED, SKIPPED (moved on without a right answer) or NOT_REACHED. */
+    /** SOLVED (a finished whiteboard or spoken word too), SKIPPED (moved on without a right answer) or NOT_REACHED. */
     val result: String,
     val attempts: Int,
     val errors: Int,

@@ -15,6 +15,7 @@ import kz.oyla.server.model.MediaType
 import kz.oyla.server.model.WhiteboardBrushSize
 import kz.oyla.server.model.WhiteboardColor
 import kz.oyla.server.model.WhiteboardExerciseConfig
+import kz.oyla.server.service.GameTexts
 
 /** Route-test repository with the same ownership filtering as PostgreSQL. */
 class InMemoryContentRepository : ContentRepository {
@@ -89,7 +90,7 @@ class InMemoryContentRepository : ContentRepository {
         seedSystemGames(now)
     }
 
-    /** Mirrors V11__add_game_activity_types.sql, V12__add_more_game_types.sql, V13__more_exercise_variations.sql, V14__generated_games.sql and V18__time_order_direction_games.sql with the same deterministic ids. */
+    /** Mirrors V11__add_game_activity_types.sql, V12__add_more_game_types.sql, V13__more_exercise_variations.sql, V14__generated_games.sql, V18__time_order_direction_games.sql, V23__sounds_letters_syllables.sql and V24__towers.sql with the same deterministic ids. */
     private fun seedSystemGames(now: Instant) {
         fun id(suffix: Int) = UUID.fromString("00000000-0000-0000-0000-%012d".format(suffix))
         data class Seed(val label: String, val key: String? = null, val correct: Boolean = false, val group: String? = null, val sequence: Int? = null)
@@ -275,9 +276,9 @@ class InMemoryContentRepository : ContentRepository {
         game(731, ActivityType.TYPE_WORD, "Напечатай слово: 3 буквы", "Напечатай слово по буквам", GameExerciseConfig(generate = true, level = 1), 0, emptyList())
         game(732, ActivityType.TYPE_WORD, "Напечатай слово: 4–5 букв", "Напечатай слово по буквам", GameExerciseConfig(generate = true, level = 2), 0, emptyList())
         game(733, ActivityType.TYPE_WORD, "Напечатай слово: длинные слова", "Напечатай слово по буквам", GameExerciseConfig(generate = true, level = 3), 0, emptyList())
-        game(741, ActivityType.PHONETICS, "Раскрась звуки: гласные и согласные", "Гласные раскрась красным, согласные — синим", GameExerciseConfig(generate = true, level = 1), 0, emptyList())
-        game(742, ActivityType.PHONETICS, "Раскрась звуки: слова подлиннее", "Гласные раскрась красным, согласные — синим", GameExerciseConfig(generate = true, level = 2), 0, emptyList())
-        game(743, ActivityType.PHONETICS, "Раскрась звуки: длинные слова", "Гласные раскрась красным, согласные — синим", GameExerciseConfig(generate = true, level = 3), 0, emptyList())
+        game(741, ActivityType.PHONETICS, "Раскрась звуки: гласные и согласные", GameTexts.PhoneticsTwoColors, GameExerciseConfig(generate = true, level = 1), 0, emptyList())
+        game(742, ActivityType.PHONETICS, "Раскрась звуки: твёрдые и мягкие", GameTexts.PhoneticsThreeColors, GameExerciseConfig(generate = true, level = 2), 0, emptyList())
+        game(743, ActivityType.PHONETICS, "Раскрась звуки: длинные слова", GameTexts.PhoneticsThreeColors, GameExerciseConfig(generate = true, level = 3), 0, emptyList())
         game(751, ActivityType.LABEL_SCENE, "Подпиши предметы", "Перетащи каждое слово к своей картинке", GameExerciseConfig(generate = true, level = 1), 0, emptyList())
         game(752, ActivityType.LABEL_SCENE, "Подпиши предметы: больше слов", "Перетащи каждое слово к своей картинке", GameExerciseConfig(generate = true, level = 2), 0, emptyList())
         game(753, ActivityType.LABEL_SCENE, "Подпиши предметы: шесть слов", "Перетащи каждое слово к своей картинке", GameExerciseConfig(generate = true, level = 3), 0, emptyList())
@@ -297,7 +298,7 @@ class InMemoryContentRepository : ContentRepository {
         game(791, ActivityType.ARROWS, "Дорожка стрелками", "Поставь стрелки, чтобы Ойлик дошёл до конфеты, и нажми «Поехали»", GameExerciseConfig(generate = true, level = 1), 0, emptyList())
         game(792, ActivityType.ARROWS, "Дорожка стрелками: камни", "Поставь стрелки, чтобы Ойлик обошёл камни и собрал конфеты", GameExerciseConfig(generate = true, level = 2), 0, emptyList())
         game(793, ActivityType.ARROWS, "Дорожка стрелками: три конфеты", "Поставь стрелки, чтобы Ойлик собрал все конфеты по порядку", GameExerciseConfig(generate = true, level = 3), 0, emptyList())
-        template(906, "Математика", "Сложение, вычитание, умножение и пары", 961, listOf(310, 701, 706, 619, 711, 702, 705))
+        template(906, "Математика", "Сложение, вычитание, умножение и пары", 961, listOf(310, 701, 706, 619, 711, 702, 705, 1401, 1402, 1403)) // the last three: V24
         template(907, "Буквы и слова", "Печатаем слова, раскрашиваем звуки и подписываем картинки", 971, listOf(731, 306, 741, 751, 308, 732, 742))
         template(908, "Внимание и логика", "Угадай по частям, что пропало, тени и стрелки", 981, listOf(721, 303, 781, 302, 791, 309, 615))
         template(909, "Перетаскивание", "Корзинка, домик, парковка, подписи и корзины", 991, listOf(761, 771, 786, 625, 752, 762, 772))
@@ -323,6 +324,48 @@ class InMemoryContentRepository : ContentRepository {
         game(1043, ActivityType.GRID_MATH, "Узоры 4×4: сложи и вычти", "Сложи или вычти узоры и закрась клетки ответа", GameExerciseConfig(generate = true, level = 3, mathOp = "±"), 0, emptyList())
         template(910, "Время, порядок, направления", "Кто выше, часы, распорядок дня, машины со стрелками и узоры", 1101,
             listOf(1001, 1011, 1021, 1031, 1041, 1002, 1012, 1022, 1032, 1042, 1003, 1013, 1023, 1033, 1043))
+        // Mirrors V23__sounds_letters_syllables.sql.
+        val firstSound = "С какого звука начинается слово?"
+        val splitChoice = "Найди, где слово разделено на слоги правильно"
+        val splitWord = "Раздели слово на слоги: нажимай между буквами"
+        val insertLetter = "Какая буква пропущена?"
+        val sortLetters = "Разложи слова по корзинам: смотри на выделенную букву"
+        game(1201, ActivityType.FIRST_SOUND, "Первый звук: Б или П", firstSound, GameExerciseConfig(groupLabels = listOf("Б", "П"), generate = true, level = 2), 0, emptyList())
+        game(1202, ActivityType.FIRST_SOUND, "Первый звук: В или Ф", firstSound, GameExerciseConfig(groupLabels = listOf("В", "Ф"), generate = true, level = 2), 0, emptyList())
+        game(1203, ActivityType.FIRST_SOUND, "Первый звук: Г или К", firstSound, GameExerciseConfig(groupLabels = listOf("Г", "К"), generate = true, level = 2), 0, emptyList())
+        game(1204, ActivityType.FIRST_SOUND, "Первый звук: Д или Т", firstSound, GameExerciseConfig(groupLabels = listOf("Д", "Т"), generate = true, level = 2), 0, emptyList())
+        game(1205, ActivityType.FIRST_SOUND, "Первый звук: Ж или Ш", firstSound, GameExerciseConfig(groupLabels = listOf("Ж", "Ш"), generate = true, level = 2), 0, emptyList())
+        game(1206, ActivityType.FIRST_SOUND, "Первый звук: З или Ц", firstSound, GameExerciseConfig(groupLabels = listOf("З", "Ц"), generate = true, level = 2), 0, emptyList())
+        game(1211, ActivityType.FIRST_SOUND, "Первый звук: разные буквы", firstSound, GameExerciseConfig(generate = true, level = 1), 0, emptyList())
+        game(1212, ActivityType.FIRST_SOUND, "Первый звук: похожие буквы", firstSound, GameExerciseConfig(generate = true, level = 2), 0, emptyList())
+        game(1213, ActivityType.FIRST_SOUND, "Первый звук: четыре буквы", firstSound, GameExerciseConfig(generate = true, level = 3), 0, emptyList())
+        game(1221, ActivityType.SPLIT_CHOICE, "Где слоги? Два слога", splitChoice, GameExerciseConfig(generate = true, level = 1), 0, emptyList())
+        game(1222, ActivityType.SPLIT_CHOICE, "Где слоги? Три слога", splitChoice, GameExerciseConfig(generate = true, level = 2), 0, emptyList())
+        game(1223, ActivityType.SPLIT_CHOICE, "Где слоги? Разные слова", splitChoice, GameExerciseConfig(generate = true, level = 3), 0, emptyList())
+        game(1231, ActivityType.SPLIT_WORD, "Раздели слово: два слога", splitWord, GameExerciseConfig(generate = true, level = 1), 0, emptyList())
+        game(1232, ActivityType.SPLIT_WORD, "Раздели слово: три слога", splitWord, GameExerciseConfig(generate = true, level = 2), 0, emptyList())
+        game(1233, ActivityType.SPLIT_WORD, "Раздели слово: длинные слова", splitWord, GameExerciseConfig(generate = true, level = 3), 0, emptyList())
+        game(1241, ActivityType.SAY_WORD, "Придумай слово: два слога", GameTexts.SayWord, GameExerciseConfig(generate = true, level = 1), 0, emptyList())
+        game(1242, ActivityType.SAY_WORD, "Придумай слово: три слога", GameTexts.SayWord, GameExerciseConfig(generate = true, level = 2), 0, emptyList())
+        game(1243, ActivityType.SAY_WORD, "Придумай слово с Ь или Ъ", GameTexts.SayWord, GameExerciseConfig(generate = true, level = 3), 0, emptyList())
+        game(1251, ActivityType.INSERT_LETTER, "Вставь букву: Е или Ё", insertLetter, GameExerciseConfig(generate = true, level = 1), 0, emptyList())
+        game(1252, ActivityType.INSERT_LETTER, "Вставь букву: Ь или Ъ", insertLetter, GameExerciseConfig(generate = true, level = 2), 0, emptyList())
+        game(1253, ActivityType.INSERT_LETTER, "Вставь букву: Ь, Ъ, Е, Ё", insertLetter, GameExerciseConfig(generate = true, level = 3), 0, emptyList())
+        game(1261, ActivityType.FIND_WORDS, "Найди слова с Ь или Ъ", GameTexts.FindWords, GameExerciseConfig(generate = true, level = 1), 0, emptyList())
+        game(1262, ActivityType.FIND_WORDS, "Найди слова с Ь или Ъ: восемь слов", GameTexts.FindWords, GameExerciseConfig(generate = true, level = 2), 0, emptyList())
+        game(1263, ActivityType.FIND_WORDS, "Найди слова с Ь или Ъ: девять слов", GameTexts.FindWords, GameExerciseConfig(generate = true, level = 3), 0, emptyList())
+        game(1271, ActivityType.SORT_LETTERS, "Буквы по корзинам: Е и Ё", sortLetters, GameExerciseConfig(generate = true, level = 1), 0, emptyList())
+        game(1272, ActivityType.SORT_LETTERS, "Буквы по корзинам: Ь и Ъ", sortLetters, GameExerciseConfig(generate = true, level = 2), 0, emptyList())
+        game(1273, ActivityType.SORT_LETTERS, "Буквы по корзинам: Ь, Ъ, Е, Ё", sortLetters, GameExerciseConfig(generate = true, level = 3), 0, emptyList())
+        template(911, "Первый звук", "С какого звука начинается слово: шесть пар похожих букв", 1301, listOf(1211, 1201, 1202, 1203, 1204, 1205, 1206, 1213))
+        template(912, "Слоги", "Находим слоги, делим слова и придумываем свои", 1321, listOf(1221, 1231, 1241, 1222, 1232, 1242))
+        template(913, "Правописание", "Мягкий и твёрдый знаки, буквы Е и Ё", 1341, listOf(1252, 1261, 1272, 1251, 1271, 1253, 1262, 1273, 1243))
+
+        // V24: towers of as many bricks as the digit says; their places in «Математика» are 968..970.
+        val towers = "Поставь столько кубиков, сколько показывает цифра"
+        game(1401, ActivityType.TOWERS, "Собери башенки: от 1 до 3", towers, GameExerciseConfig(generate = true, level = 1), 0, emptyList())
+        game(1402, ActivityType.TOWERS, "Собери башенки: от 1 до 5", towers, GameExerciseConfig(generate = true, level = 2), 0, emptyList())
+        game(1403, ActivityType.TOWERS, "Собери башенки: до 10", towers, GameExerciseConfig(generate = true, level = 3), 0, emptyList())
     }
     private fun legacyInstruction(key: String) = when {
         key.startsWith("sound-r") -> "Найди картинку, в названии которой есть звук «Р»"

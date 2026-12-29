@@ -10,6 +10,7 @@ import kz.oyla.server.model.ExerciseSnapshot
 import kz.oyla.server.model.GameExerciseConfig
 import kz.oyla.server.model.isChoiceLike
 import kz.oyla.server.model.isGame
+import kz.oyla.server.model.isSpecialistCompleted
 import kz.oyla.server.model.SessionStatus
 import kz.oyla.server.model.dto.AnswerExerciseRequest
 import kz.oyla.server.model.dto.AnswerExerciseResponse
@@ -56,14 +57,15 @@ class ExerciseService(
         const val MazeOffPath = "off_path"
         /** ARROWS: the mascot crashed into a stone, left the board or looped. */
         const val ArrowsCrash = "CRASH"
-        /** Types whose moves carry a second value (card, group, slot, colour, object, spot colour, question, cell, arrow). */
+        /** Types whose moves carry a second value (card, group, slot, colour, object, spot colour, question, cell, arrow, basket letter, bricks). */
         private val SecondaryTypes = setOf(ActivityType.MEMORY, ActivityType.SORT, ActivityType.SHADOW, ActivityType.PHONETICS, ActivityType.LABEL_SCENE, ActivityType.PARKING,
-            ActivityType.HEIGHTS, ActivityType.SEQUENCE, ActivityType.DIRECTIONS)
+            ActivityType.HEIGHTS, ActivityType.SEQUENCE, ActivityType.DIRECTIONS, ActivityType.SORT_LETTERS, ActivityType.TOWERS)
         /** Types that expose [kz.oyla.server.model.ExerciseSnapshotOption.isTarget] to both tablets. */
-        private val TargetTypes = setOf(ActivityType.POP, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING, ActivityType.GRID_MATH)
+        private val TargetTypes = setOf(ActivityType.POP, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING, ActivityType.GRID_MATH, ActivityType.SPLIT_WORD, ActivityType.FIND_WORDS)
         private val PhoneticColors = mapOf("V" to "красный", "C" to "синий", "H" to "синий", "S" to "зелёный")
         private val HeightQuestions = mapOf(GameGenerator.Lowest to "Самый низкий", GameGenerator.Highest to "Самый высокий")
         private val TapCountPattern = Regex("[0-9]{1,2}")
+        private val BrickCountPattern = Regex("[1-9][0-9]?")
     }
 
     /** Creates missing plan positions only; legacy position 1 and its attempts stay untouched. */
@@ -152,7 +154,7 @@ class ExerciseService(
             val record = currentLocked(authorized.session.id).takeIf { it.id == sessionExerciseId }
                 ?: throw ApiException.notFound("Упражнение занятия не найдено")
             val type = record.activityType()
-            if (type == ActivityType.WHITEBOARD) throw ApiException.conflict("Это упражнение завершается специалистом")
+            if (type.isSpecialistCompleted) throw ApiException.conflict("Это упражнение завершается специалистом")
             // Only the SecondaryTypes carry a second value; for the rest it is ignored and never persisted.
             val secondary = request.secondaryValue.takeIf { type in SecondaryTypes }
             exercises.findAttemptByClientEventId(eventId)?.let { duplicate ->
@@ -247,6 +249,7 @@ class ExerciseService(
             ActivityType.PHONETICS -> {
                 val letter = options.firstOrNull { it.id == selectedOptionId } ?: throw foreignOption()
                 if (secondary == null || secondary !in checkNotNull(record.snapshot).gameConfig?.groupLabels.orEmpty()) throw ApiException.badRequest("Нужно указать цвет из палитры")
+                if (letter.groupKey == GameGenerator.NoSound) throw ApiException.badRequest("Мягкий и твёрдый знаки не раскрашиваются")
                 if (letter.id in solved) throw ApiException.conflict("Уже раскрашено")
                 letter.groupKey == secondary
             }
@@ -305,6 +308,29 @@ class ExerciseService(
                 if (cell.id in solved) throw ApiException.conflict("Клетка уже закрашена")
                 cell.isTarget == true
             }
+            ActivityType.SPLIT_WORD -> {
+                val gap = options.firstOrNull { it.id == selectedOptionId } ?: throw foreignOption()
+                if (gap.id in solved) throw ApiException.conflict("Здесь уже стоит чёрточка")
+                gap.isTarget == true
+            }
+            ActivityType.FIND_WORDS -> {
+                val word = options.firstOrNull { it.id == selectedOptionId } ?: throw foreignOption()
+                if (word.id in solved) throw ApiException.conflict("Это слово уже найдено")
+                word.isTarget == true
+            }
+            ActivityType.SORT_LETTERS -> {
+                val word = options.firstOrNull { it.id == selectedOptionId } ?: throw foreignOption()
+                if (secondary == null || secondary !in checkNotNull(record.snapshot).gameConfig?.groupLabels.orEmpty()) throw ApiException.badRequest("Нужно указать букву корзины")
+                if (word.id in solved) throw ApiException.conflict("Уже разложено")
+                word.groupKey == secondary
+            }
+            ActivityType.TOWERS -> {
+                val plate = options.firstOrNull { it.id == selectedOptionId } ?: throw foreignOption()
+                val bricks = secondary?.takeIf { it.matches(BrickCountPattern) }?.toInt()?.takeIf { it <= GameGenerator.TowerCap }
+                    ?: throw ApiException.badRequest("Нужно указать, сколько кубиков в башне: от 1 до ${GameGenerator.TowerCap}")
+                if (plate.id in solved) throw ApiException.conflict("Эта башня уже готова")
+                plate.sequenceIndex == bricks
+            }
             else -> throw ApiException.conflict("Это упражнение завершается специалистом")
         }
     }
@@ -316,12 +342,14 @@ class ExerciseService(
         val correct = attempts.filter { it.isCorrect }.map { it.selectedOptionId }
         val options = record.snapshot?.options.orEmpty()
         return when (record.activityType()) {
-            ActivityType.WHITEBOARD -> GameProgress(0, 0, emptyList())
+            ActivityType.WHITEBOARD, ActivityType.SAY_WORD -> GameProgress(0, 0, emptyList())
             ActivityType.MEMORY, ActivityType.SORT, ActivityType.SHADOW -> correct.distinct().let { GameProgress(it.size, options.size, it) }
             ActivityType.POP -> correct.distinct().let { GameProgress(it.size, options.count { option -> option.isTarget == true }, it) }
             ActivityType.WORD_BUILD -> GameProgress(correct.size, options.count { it.sequenceIndex != null }, correct)
             ActivityType.TYPE_WORD -> GameProgress(correct.size, record.snapshot?.gameConfig?.word.orEmpty().length, correct)
-            ActivityType.PHONETICS, ActivityType.LABEL_SCENE, ActivityType.PARKING, ActivityType.ARROWS, ActivityType.SEQUENCE, ActivityType.DIRECTIONS ->
+            // Ь and Ъ are outside the palette: nobody paints them, so they do not count.
+            ActivityType.PHONETICS -> correct.distinct().let { GameProgress(it.size, options.count { option -> option.groupKey in record.snapshot?.gameConfig?.groupLabels.orEmpty() }, it) }
+            ActivityType.LABEL_SCENE, ActivityType.PARKING, ActivityType.ARROWS, ActivityType.SEQUENCE, ActivityType.DIRECTIONS, ActivityType.SORT_LETTERS, ActivityType.TOWERS ->
                 correct.distinct().let { GameProgress(it.size, options.size, it) }
             ActivityType.HEIGHTS -> {
                 // A question counts once; the solved children are the ones named correctly.
@@ -330,7 +358,7 @@ class ExerciseService(
                 GameProgress(answered.size, questions.size, correct.distinct())
             }
             ActivityType.GRID_MATH -> correct.distinct().let { GameProgress(it.size, options.count { option -> option.groupKey == GameGenerator.GridResult && option.isTarget == true }, it) }
-            ActivityType.CATEGORY_HOUSE, ActivityType.MISSING -> correct.distinct().let { GameProgress(it.size, options.count { option -> option.isTarget == true }, it) }
+            ActivityType.CATEGORY_HOUSE, ActivityType.MISSING, ActivityType.SPLIT_WORD, ActivityType.FIND_WORDS -> correct.distinct().let { GameProgress(it.size, options.count { option -> option.isTarget == true }, it) }
             ActivityType.BASKET -> correct.distinct().let { GameProgress(it.size, record.snapshot?.gameConfig?.requirements.orEmpty().sumOf { need -> need.count }, it) }
             else -> GameProgress(if (correct.isEmpty()) 0 else 1, 1, emptyList())
         }
@@ -448,11 +476,11 @@ class ExerciseService(
         if (!authorized.session.isManaged || authorized.session.centerId == null) throw ApiException.conflict("Это занятие нельзя менять по ходу")
     }
 
-    /** A game or choice closed with no answer at all was skipped by the specialist; a whiteboard has no answers. */
+    /** A game or choice closed with no answer at all was skipped by the specialist; a whiteboard and a spoken word have no answers. */
     private fun SessionExerciseRecord.isSkipped(attemptCount: Int) =
-        status == ExerciseStatus.COMPLETED && attemptCount == 0 && activityType() != ActivityType.WHITEBOARD
+        status == ExerciseStatus.COMPLETED && attemptCount == 0 && !activityType().isSpecialistCompleted
 
-    /** WHITEBOARD has no correctness model: only the specialist may complete it explicitly. */
+    /** WHITEBOARD and SAY_WORD have no correctness model: only the specialist may complete them explicitly. */
     suspend fun completeWhiteboard(authorized: AuthorizedSession, sessionExerciseId: String): ExerciseStateResponse {
         requireSpecialist(authorized)
         val id = sessionExerciseId.toUuid()
@@ -460,10 +488,10 @@ class ExerciseService(
             ensurePlanLocked(authorized)
             val record = currentLocked(authorized.session.id).takeIf { it.id == id }
                 ?: throw ApiException.notFound("Упражнение занятия не найдено")
-            if (record.activityType() != ActivityType.WHITEBOARD) throw ApiException.conflict("Текущее упражнение не является доской")
-            if (record.status != ExerciseStatus.RUNNING) throw ApiException.conflict("Доска ещё не запущена или уже завершена")
+            if (!record.activityType().isSpecialistCompleted) throw ApiException.conflict("Текущее упражнение завершает не специалист, а ответы ребёнка")
+            if (record.status != ExerciseStatus.RUNNING) throw ApiException.conflict("Упражнение ещё не запущено или уже завершено")
             exercises.updateSessionExercise(record.copy(status = ExerciseStatus.COMPLETED, completedAt = clock.instant()))
-            whiteboards?.discardActiveStrokes(record.id)
+            if (record.activityType() == ActivityType.WHITEBOARD) whiteboards?.discardActiveStrokes(record.id)
             stateForLocked(authorized)
         }
     }
@@ -705,16 +733,24 @@ class ExerciseService(
                 val size = snapshot?.gameConfig?.gridSize
                 if (cell == null || size == null || size <= 0) optionId else "Клетка ${cell / size + 1}-${cell % size + 1}"
             }
-            ActivityType.MEMORY, ActivityType.WORD_BUILD, ActivityType.POP, ActivityType.TYPE_WORD, ActivityType.BASKET, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING ->
+            ActivityType.SORT_LETTERS -> "${snapshot?.options?.firstOrNull { it.id == optionId }?.label ?: optionId} → ${attempt.secondaryValue.orEmpty()}"
+            ActivityType.TOWERS -> {
+                val plate = snapshot?.options?.firstOrNull { it.id == optionId }?.label ?: optionId
+                "$plate → ${attempt.secondaryValue?.toIntOrNull()?.let { "$it ${bricksWord(it)}" } ?: attempt.secondaryValue.orEmpty()}"
+            }
+            ActivityType.MEMORY, ActivityType.WORD_BUILD, ActivityType.POP, ActivityType.TYPE_WORD, ActivityType.BASKET, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING,
+            ActivityType.SPLIT_WORD, ActivityType.FIND_WORDS ->
                 snapshot?.options?.firstOrNull { it.id == optionId }?.label ?: optionId
             else -> definitionFor(record).options.firstOrNull { it.id == optionId }?.label ?: optionId
         }
     }
 
-    private fun beatsWord(count: Int): String = when {
-        count % 10 == 1 && count % 100 != 11 -> "удар"
-        count % 10 in 2..4 && count % 100 !in 12..14 -> "удара"
-        else -> "ударов"
+    private fun beatsWord(count: Int): String = plural(count, "удар", "удара", "ударов")
+    private fun bricksWord(count: Int): String = plural(count, "кубик", "кубика", "кубиков")
+    private fun plural(count: Int, one: String, few: String, many: String): String = when {
+        count % 10 == 1 && count % 100 != 11 -> one
+        count % 10 in 2..4 && count % 100 !in 12..14 -> few
+        else -> many
     }
 
     private fun requireSpecialist(authorized: AuthorizedSession) {

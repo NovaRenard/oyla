@@ -142,6 +142,8 @@ fun hintPlan(state: ExerciseUiState): List<HintStep> {
 @Composable
 fun HintHand(plan: List<HintStep>, active: Boolean, touchTick: Int, key: Any?, idleMs: Long = 8000) {
     if (plan.isEmpty()) return
+    // TOWERS changes its plan while the hand waits: read the newest one when it is time to show.
+    val newest by androidx.compose.runtime.rememberUpdatedState(plan)
     val unitPx = LocalPlay.current.unit * LocalDensity.current.density
     var pos by remember(key) { mutableStateOf(Offset(640f, 900f)) }
     var visible by remember(key) { mutableStateOf(false) }
@@ -155,7 +157,8 @@ fun HintHand(plan: List<HintStep>, active: Boolean, touchTick: Int, key: Any?, i
         if (!active) return@LaunchedEffect
         delay(if (!shown) 700 else idleMs)
         shown = true
-        val start = when (val first = plan.first()) {
+        val steps = newest
+        val start = when (val first = steps.first()) {
             is HintStep.Tap -> Offset(first.x + 140f, first.y + 160f)
             is HintStep.Drag -> Offset(first.fromX + 140f, first.fromY + 160f)
             is HintStep.Sweep -> Offset(first.fromX, first.fromY + 160f)
@@ -164,7 +167,7 @@ fun HintHand(plan: List<HintStep>, active: Boolean, touchTick: Int, key: Any?, i
         visible = true
         appear.animateTo(1f, tween(300, easing = FastOutSlowInEasing))
         repeat(2) {
-            for (step in plan) {
+            for (step in steps) {
                 when (step) {
                     is HintStep.Tap -> {
                         glide(pos, Offset(step.x, step.y), 520) { pos = it }

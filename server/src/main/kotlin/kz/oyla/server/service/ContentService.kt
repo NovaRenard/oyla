@@ -374,7 +374,9 @@ class ContentService(
             }
             ActivityType.MATH, ActivityType.PAIRS, ActivityType.PARTS, ActivityType.TYPE_WORD, ActivityType.PHONETICS, ActivityType.LABEL_SCENE,
             ActivityType.BASKET, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING, ActivityType.PARKING, ActivityType.ARROWS,
-            ActivityType.HEIGHTS, ActivityType.CLOCK, ActivityType.SEQUENCE, ActivityType.DIRECTIONS, ActivityType.GRID_MATH -> error("unreachable: generated only")
+            ActivityType.HEIGHTS, ActivityType.CLOCK, ActivityType.SEQUENCE, ActivityType.DIRECTIONS, ActivityType.GRID_MATH,
+            ActivityType.FIRST_SOUND, ActivityType.INSERT_LETTER, ActivityType.SPLIT_CHOICE, ActivityType.SPLIT_WORD, ActivityType.FIND_WORDS, ActivityType.SORT_LETTERS, ActivityType.SAY_WORD,
+            ActivityType.TOWERS -> error("unreachable: generated only")
             ActivityType.WHITEBOARD -> {
                 val config = whiteboard ?: throw ApiException.validation("Для WHITEBOARD нужны настройки доски")
                 if (config.availableColors.size !in 4..6 || config.availableColors.distinct().size != config.availableColors.size) throw ApiException.validation("Палитра доски должна содержать от 4 до 6 разных цветов")
@@ -421,9 +423,15 @@ class ContentService(
                 requirements = input.requirements.map { need -> BasketNeed(need.imageAssetKey.trim(), PicturePool.byKey(need.imageAssetKey.trim())?.word ?: need.label.trim(), need.count) })
             ActivityType.ARROWS -> GameExerciseConfig(gridSize = input.gridSize, startCell = input.startCell, blockedCells = input.blockedCells, diagonals = input.diagonals)
             ActivityType.GRID_MATH -> GameExerciseConfig(mathOp = input.mathOp?.trim()?.ifEmpty { null })
+            ActivityType.FIRST_SOUND -> pictureConfig(centerId, input).copy(imageAssetId = null, groupLabels = letters(input.groupLabels))
+            ActivityType.INSERT_LETTER -> GameExerciseConfig(groupLabels = letters(input.groupLabels), word = word(input.word), operandA = input.operandA)
+            ActivityType.SPLIT_CHOICE, ActivityType.SPLIT_WORD -> GameExerciseConfig(word = word(input.word))
+            ActivityType.FIND_WORDS -> GameExerciseConfig(sound = input.sound?.trim()?.uppercase()?.ifEmpty { null })
+            ActivityType.SORT_LETTERS -> GameExerciseConfig(groupLabels = letters(input.groupLabels))
+            ActivityType.SAY_WORD -> GameExerciseConfig(sound = input.sound?.trim()?.uppercase()?.ifEmpty { null }, operandA = input.operandA)
             // Only the level is configurable for these.
             ActivityType.HEIGHTS, ActivityType.CLOCK, ActivityType.SEQUENCE, ActivityType.DIRECTIONS,
-            ActivityType.PARKING, ActivityType.SINGLE_CHOICE, ActivityType.WHITEBOARD -> GameExerciseConfig()
+            ActivityType.TOWERS, ActivityType.PARKING, ActivityType.SINGLE_CHOICE, ActivityType.WHITEBOARD -> GameExerciseConfig()
         }
         return specific.copy(generate = input.generate, level = input.level)
     }
@@ -433,6 +441,7 @@ class ContentService(
         if (allowShapes && trimmed.equals(GameGenerator.ShapeCategory, ignoreCase = true)) return GameGenerator.ShapeCategory
         return PicturePool.categoryKeyFor(trimmed) ?: throw ApiException.validation("Неизвестная категория картинок")
     }
+    private fun letters(values: List<String>): List<String> = values.map { it.trim().uppercase() }
     private fun word(value: String?): String? = value?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
     /** WORD_BUILD, SYLLABLES and COUNT picture: an APK asset key or an uploaded IMAGE of this center. */
     private suspend fun pictureConfig(centerId: UUID, input: GameExerciseConfigDto): GameExerciseConfig {
@@ -480,7 +489,7 @@ class ContentService(
         val game = if (level != null) stored.copy(level = level) else stored
         val generated = try { GameGenerator.generate(activityType, game, random) }
             catch (error: GenerationException) { throw ApiException.conflict("Не удалось составить упражнение «$title»: ${error.message}") }
-        return ExerciseSnapshot(id.toString(), activityType, title, instructionText, instructionAudioAssetId?.toString(), instructionAudioAssetId?.url(), localAudioAssetKey,
+        return ExerciseSnapshot(id.toString(), activityType, title, GameTexts.instruction(activityType, instructionText, generated.gameConfig), instructionAudioAssetId?.toString(), instructionAudioAssetId?.url(), localAudioAssetKey,
             generated.options, generated.correctOptionId?.takeIf { activityType.isChoiceLike }, null,
             generated.gameConfig.copy(imageUrl = generated.gameConfig.imageAssetId?.let { "/api/v1/media/$it" }, targetOptionId = null))
     }

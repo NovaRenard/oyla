@@ -29,7 +29,7 @@ fun newGameHintPlan(state: ExerciseUiState): List<HintStep>? {
         "PHONETICS" -> {
             val palette = config?.groupLabels.orEmpty().ifEmpty { listOf("V", "C") }
             val letters = options.sortedBy { it.position }
-            val index = letters.indexOfFirst { it.groupKey in palette }.takeIf { it >= 0 } ?: return emptyList()
+            val index = letters.indexOf(phoneticsPaintable(letters, palette).firstOrNull()).takeIf { it >= 0 } ?: return emptyList()
             val layout = phoneticsLayout(letters.size, palette.size)
             val color = palette.indexOf(letters[index].groupKey)
             val half = PhoneticsLayout.PALETTE_SIDE / 2f
@@ -108,6 +108,66 @@ fun newGameHintPlan(state: ExerciseUiState): List<HintStep>? {
             val half = GridMathBoard.GRID / n / 2f
             listOf(HintStep.Tap(corner.x + half, corner.y + half))
         }
+        "FIRST_SOUND" -> sweepOver(FirstSoundBoard.letters(options.size))
+        "INSERT_LETTER" -> sweepOver(InsertLetterBoard.letters(options.size))
+        "SPLIT_CHOICE" -> {
+            if (options.isEmpty()) return emptyList()
+            val half = SplitChoiceBoard.height(options.size) / 2f
+            listOf(HintStep.Sweep(640f, SplitChoiceBoard.y(0, options.size) + half, 640f, SplitChoiceBoard.y(options.size - 1, options.size) + half))
+        }
+        "SPLIT_WORD" -> {
+            // Along the gaps: where to tap, not which gap is right.
+            val letters = config?.word?.trim()?.length ?: 0
+            val gaps = wordGaps(options, letters)
+            if (gaps.isEmpty()) return emptyList()
+            val layout = splitWordLayout(letters, gaps.count { it.option.isTarget == true }, emptySet())
+            val y = SplitWordLayout.TOP + layout.letterH / 2f
+            listOf(HintStep.Sweep(layout.gapCenter(gaps.first().letter), y, layout.gapCenter(gaps.last().letter), y))
+        }
+        "FIND_WORDS" -> {
+            val board = findWordsBoard(options.size)
+            val first = board.corners.firstOrNull() ?: return emptyList()
+            val last = board.corners.last()
+            listOf(HintStep.Sweep(first.x + board.w / 2f, first.y + board.h / 2f, last.x + board.w / 2f, last.y + board.h / 2f))
+        }
+        "SORT_LETTERS" -> {
+            val words = shuffledFor(state.sessionExerciseId, options)
+            val baskets = config?.groupLabels.orEmpty().distinct()
+            val index = words.indexOfFirst { it.groupKey in baskets }.takeIf { it >= 0 } ?: return emptyList()
+            val board = sortLettersBoard(words.size, baskets.size)
+            val home = board.chipHome(index)
+            listOf(HintStep.Drag(home.x + board.chipW / 2f, home.y + board.chipH / 2f,
+                board.basketX(baskets.indexOf(words[index].groupKey)) + board.basketW / 2f, SortLettersBoard.BASKET_TOP + SortLettersBoard.BASKET_H / 2f))
+        }
+        "SAY_WORD" -> emptyList() // nothing to touch: the child speaks
+        "TOWERS" -> towersHintPlan(options, emptyMap(), state.solvedOptionIds.toSet())
         else -> null
     }
+}
+
+/**
+ * TOWERS: the check button of a tower that is right already, otherwise one more brick for a tower that is still too low.
+ * Only when every tower left is too high does the hand take a brick off. It never shows how many are needed.
+ */
+fun towersHintPlan(options: List<kz.oyla.app.ui.session.ExerciseOptionUiModel>, bricks: Map<String, Int>, done: Set<String>): List<HintStep> {
+    val plates = options.sortedBy { it.position }
+    val board = TowersBoard(plates.size, towerCap(plates))
+    val open = plates.indices.filter { plates[it].id !in done && towerNumber(plates[it]) > 0 }
+    fun count(i: Int) = bricks[plates[i].id] ?: 0
+    open.firstOrNull { count(it) == towerNumber(plates[it]) }?.let { return listOf(HintStep.Tap(board.centerX(it), board.checkTop(it) + TowersBoard.CHECK_H / 2f)) }
+    open.firstOrNull { count(it) < towerNumber(plates[it]) }?.let {
+        val home = TowersBoard.supplyHome
+        return listOf(HintStep.Drag(home.x + TowersBoard.SUPPLY_BRICK_W / 2f, home.y + TowersBoard.SUPPLY_BRICK_H / 2f, board.centerX(it), board.brickTop(it, count(it)) + board.brickH / 2f))
+    }
+    val high = open.firstOrNull() ?: return emptyList()
+    val (top, height) = board.removeZone(high, count(high))
+    return listOf(HintStep.Tap(board.centerX(high), top + height / 2f))
+}
+
+/** The hand passes over all the letters to choose from. */
+private fun sweepOver(slots: Pair<Float, List<Point>>): List<HintStep> {
+    val (side, corners) = slots
+    val first = corners.firstOrNull() ?: return emptyList()
+    val last = corners.last()
+    return listOf(HintStep.Sweep(first.x + side / 2f, first.y + side / 2f, last.x + side / 2f, last.y + side / 2f))
 }

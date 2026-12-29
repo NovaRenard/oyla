@@ -22,6 +22,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kz.oyla.server.service.PicturePool
+import kz.oyla.server.service.WordPool
 
 /** GameGenerator: every type × level over many seeds keeps the contract's invariants. */
 class GameGeneratorTest {
@@ -29,7 +30,8 @@ class GameGeneratorTest {
     private val content = ContentService(InMemoryContentRepository(), InMemorySaasRepository(), LocalMediaStorage("build/test-media-generator"))
     private val poolKeys = PicturePool.Pictures.map { it.key }.toSet()
     private val dayKeys = GameGenerator.DayEvents.map { it.key }.toSet()
-    private val choiceLike = setOf(ActivityType.ODD_ONE, ActivityType.REMEMBER, ActivityType.COUNT, ActivityType.MATH, ActivityType.PAIRS, ActivityType.PARTS, ActivityType.CLOCK)
+    private val choiceLike = setOf(ActivityType.ODD_ONE, ActivityType.REMEMBER, ActivityType.COUNT, ActivityType.MATH, ActivityType.PAIRS, ActivityType.PARTS, ActivityType.CLOCK,
+        ActivityType.FIRST_SOUND, ActivityType.INSERT_LETTER, ActivityType.SPLIT_CHOICE)
 
     private fun forAll(type: ActivityType, config: GameExerciseConfig = GameExerciseConfig(), check: (level: Int, GeneratedExercise) -> Unit) {
         for (level in 1..3) for (seed in seeds) {
@@ -219,23 +221,30 @@ class GameGeneratorTest {
     }
 
     @Test fun `PHONETICS colours letters by the classification rule`() {
-        fun classes(word: String) = word.indices.map { GameGenerator.phoneticClass(word, it) }
-        assertEquals(listOf("C", "V", "C"), classes("КИТ"))
-        assertEquals(listOf("C", "V", "C"), classes("МЯЧ"))
-        assertEquals(listOf("C", "V", "C", "V", "C"), classes("ЛИМОН"))
-        assertEquals(listOf("C", "V", "C", "C"), classes("ЦИРК"))
+        fun classes(word: String, level: Int = 2) = word.indices.joinToString("") { GameGenerator.phoneticClass(word, it, level) }
+        assertEquals("CVC", classes("КИТ", 1)); assertEquals("CVCC", classes("ЦИРК", 1))
+        mapOf(
+            "КИТ" to "SVH", "МЯЧ" to "SVS", "ЛИМОН" to "SVHVH", "КОТ" to "HVH", "РЕКА" to "SVHV", "ЁЖ" to "VH", "ЛЮК" to "SVH",
+            // Ж, Ш, Ц stay hard before И, Е, Ё and Ь; Ч, Щ, Й are soft before anything.
+            "ЦИРК" to "HVHH", "ЖИРАФ" to "HVHVH", "ШЁЛК" to "HVHH", "МЫШЬ" to "HVHN", "ЧАШКА" to "SVHHV", "ЩУКА" to "SVHV", "ЧАЙ" to "SVS", "МАЙКА" to "HVSHV",
+            // Before Ь a consonant is soft, before Ъ it is hard; softness never spreads to the letter before («КОСТИ»).
+            "МЕДВЕДЬ" to "SVHSVSN", "КОНЬ" to "HVSN", "СЪЕЗД" to "HNVHH", "СЕМЬЯ" to "SVSNV", "КОСТИ" to "HVHSV"
+        ).forEach { (word, expected) -> assertEquals(word, expected, classes(word)); assertEquals(word, expected, classes(word, 3)) }
 
         forAll(ActivityType.PHONETICS) { level, g ->
             val word = checkNotNull(g.gameConfig.word)
-            assertTrue(word.length in listOf(3..4, 4..5, 5..7)[level - 1]); assertFalse(word.contains('Ь') || word.contains('Ъ'))
-            assertEquals(listOf("V", "C"), g.gameConfig.groupLabels)
+            assertTrue(word.length in listOf(3..4, 4..5, 5..7)[level - 1]); if (level == 1) assertFalse(word.contains('Ь') || word.contains('Ъ'))
+            assertEquals(if (level == 1) listOf("V", "C") else listOf("V", "H", "S"), g.gameConfig.groupLabels)
             assertEquals(word, g.options.joinToString("") { it.label!! })
             g.options.forEachIndexed { index, option ->
-                assertEquals(GameGenerator.phoneticClass(word, index), option.groupKey); assertTrue(option.groupKey in g.gameConfig.groupLabels)
+                assertEquals(GameGenerator.phoneticClass(word, index, level), option.groupKey)
+                assertEquals(word, option.label !in listOf("Ь", "Ъ"), option.groupKey in g.gameConfig.groupLabels)
             }
         }
-        val mouse = runCatching { GameGenerator.generate(ActivityType.PHONETICS, GameExerciseConfig(generate = true, level = 2, word = "мышь"), Random(1)) }.exceptionOrNull()
-        assertTrue(mouse is GenerationException)
+        fun mouse(level: Int) = GameGenerator.generate(ActivityType.PHONETICS, GameExerciseConfig(generate = true, level = level, word = "мышь"), Random(1))
+        assertTrue(runCatching { mouse(1) }.exceptionOrNull() is GenerationException)
+        assertEquals(listOf("H", "V", "H", "N"), mouse(2).options.map { it.groupKey })
+        assertTrue("words with Ь come up", (0 until 200).any { GameGenerator.generate(ActivityType.PHONETICS, GameExerciseConfig(level = 3), Random(it)).options.any { letter -> letter.groupKey == "N" } })
     }
 
     @Test fun `LABEL_SCENE MISSING and CATEGORY_HOUSE layouts`() {
@@ -432,12 +441,173 @@ class GameGeneratorTest {
         assertEquals(setOf("+", "-"), (0 until 40).map { GameGenerator.generate(ActivityType.GRID_MATH, GameExerciseConfig(generate = true, level = 1, mathOp = "±"), Random(it)).gameConfig.mathOp }.toSet())
     }
 
+    // ---------- sounds, letters, syllables (section 6) ----------
+
+    @Test fun `the extended pool has five words for each of the twelve letters and stays out of the old games`() {
+        assertEquals(60, PicturePool.Extended.size)
+        assertEquals(60, PicturePool.Extended.map { it.key }.distinct().size); assertEquals(60, PicturePool.Extended.map { it.word }.distinct().size)
+        val letters = PicturePool.FirstSoundPairs.flatMap { it.toList() }
+        assertEquals(letters.associateWith { 5 }, PicturePool.Extended.groupingBy { it.firstLetter }.eachCount().toSortedMap(compareBy { letters.indexOf(it) }))
+        PicturePool.Extended.forEach { picture ->
+            assertTrue(picture.key.startsWith("photo_") && picture.key !in poolKeys)
+            assertEquals(picture, PicturePool.byKey(picture.key)); assertTrue(PicturePool.isExtended(picture.key))
+        }
+        // Tablets that were not updated have no photos: the old generators never return or accept one.
+        for (type in GameGenerator.Supported - ActivityType.FIRST_SOUND) {
+            forAll(type) { _, g ->
+                assertFalse((g.options.map { it.localImageAssetKey } + g.gameConfig.imageAssetKey + g.gameConfig.requirements.map { it.imageAssetKey }).any { PicturePool.isExtended(it) })
+            }
+            val error = runCatching { GameGenerator.generate(type, GameExerciseConfig(generate = true, imageAssetKey = "photo_cat"), Random(1)) }.exceptionOrNull()
+            assertTrue(type.name, error is GenerationException)
+        }
+    }
+
+    @Test fun `FIRST_SOUND asks for the first letter of the photo`() {
+        val twins = PicturePool.FirstSoundPairs.flatMap { (a, b) -> listOf(a to b, b to a) }.toMap()
+        val asked = mutableSetOf<String>()
+        forAll(ActivityType.FIRST_SOUND) { level, g ->
+            val picture = PicturePool.Extended.single { it.key == g.gameConfig.imageAssetKey }
+            assertEquals(picture.upperWord, g.gameConfig.word)
+            val answer = answerLabel(g); val labels = g.options.map { it.label!! }
+            assertEquals(picture.upperWord.take(1), answer); asked += answer
+            assertEquals(labels.size, labels.toSet().size); assertEquals(if (level == 3) 4 else 2, labels.size)
+            when (level) {
+                1 -> { val other = labels.single { it != answer }; assertTrue("$answer–$other", GameGenerator.farApart(answer, other)); assertNotEquals(twins[answer], other) }
+                2 -> assertEquals(setOf(answer, twins[answer]), labels.toSet())
+                else -> assertTrue(twins.getValue(answer) in labels)
+            }
+        }
+        assertTrue(asked.size >= 10)
+        for ((a, b) in PicturePool.FirstSoundPairs) forAll(ActivityType.FIRST_SOUND, GameExerciseConfig(groupLabels = listOf(a, b))) { _, g ->
+            assertEquals(setOf(a, b), g.options.map { it.label }.toSet()); assertEquals(g.gameConfig.word!!.take(1), answerLabel(g))
+        }
+        forAll(ActivityType.FIRST_SOUND, GameExerciseConfig(imageAssetKey = "photo_acorn")) { _, g -> assertEquals("ЖЁЛУДЬ", g.gameConfig.word); assertEquals("Ж", answerLabel(g)) }
+    }
+
+    @Test fun `the word pool is spelled right and points at the taught letter`() {
+        assertEquals(WordPool.Spelling.size, WordPool.Spelling.map { it.word }.distinct().size)
+        WordPool.Spelling.forEach { assertEquals(it.word, it.letter, it.upperWord[it.index].toString()) }
+        assertEquals(mapOf("Ъ" to 8, "Ь" to 10, "Ё" to 11, "Е" to 5), WordPool.Spelling.groupingBy { it.letter }.eachCount())
+        // The gaps of the sheet «Вставь Ь или Ъ», «Вставь Е или Ё».
+        val gaps = WordPool.Spelling.associate { it.word to it.word.replaceRange(it.index, it.index + 1, "_") }
+        listOf("об_езд", "с_ёмка", "п_ёт", "под_ём", "сем_я", "об_явление", "руч_и", "под_езд", "в_юга", "об_ём", "друз_я", "солов_и",
+            "м_д", "м_дведь", "л_д", "кл_н", "зв_зда", "ор_л", "л_песток", "п_сик", "бер_за", "реб_нок", "с_годня", "в_сна", "самол_т", "тел_нок", "р_брышко", "зв_зды"
+        ).forEach { assertTrue(it, it in gaps.values) }
+        assertEquals(WordPool.Splittable.size, WordPool.Splittable.toSet().size)
+        // Open syllables only: one consonant and one vowel each.
+        WordPool.Splittable.forEach { word -> WordPool.syllables(word).forEach { assertTrue("$word: $it", it.length == 2 && it[1] in "АОУЫЭЕЁИЮЯ") } }
+        mapOf("МАМА" to "МА-МА", "КОРОВА" to "КО-РО-ВА", "ГРУША" to "ГРУ-ША", "САМОЛЁТ" to "СА-МО-ЛЁТ", "ПАУК" to "ПА-УК", "ПОЕЗД" to "ПО-ЕЗД").forEach { (word, expected) -> assertEquals(expected, WordPool.syllables(word).joinToString("-")) }
+        listOf("ЛОЖКА", "СЕМЬЯ", "КОНЬКИ", "МАЙКА", "СЪЁМКА", "КОТ", "ЛЁД").forEach { assertTrue(it, runCatching { WordPool.syllables(it) }.exceptionOrNull() is GenerationException) }
+    }
+
+    @Test fun `INSERT_LETTER hides one letter that has a single answer`() {
+        val levels = listOf(setOf("Е", "Ё"), setOf("Ь", "Ъ"), setOf("Ь", "Ъ", "Е", "Ё"))
+        val asked = mutableMapOf<Int, MutableSet<String>>()
+        forAll(ActivityType.INSERT_LETTER) { level, g ->
+            val word = g.gameConfig.word!!
+            assertEquals(levels[level - 1], g.options.map { it.label }.toSet()); assertEquals(levels[level - 1].size, g.options.size)
+            assertEquals(word[g.gameConfig.operandA!!].toString(), answerLabel(g)); asked.getOrPut(level) { mutableSetOf() } += answerLabel(g)
+            assertTrue(WordPool.find(word)!!.index == g.gameConfig.operandA)
+            // «звезды» and «звёзды» are both words, so «Е или Ё?» is never asked about them.
+            assertNotEquals("ЗВЁЗДЫ", word.takeIf { "Е" in levels[level - 1] })
+        }
+        assertEquals(levels, listOf(1, 2, 3).map { asked[it] })
+        fun make(word: String, index: Int? = null, letters: List<String> = emptyList(), level: Int = 1) =
+            GameGenerator.generate(ActivityType.INSERT_LETTER, GameExerciseConfig(generate = true, level = level, word = word, operandA = index, groupLabels = letters), Random(3))
+        make("семья").let { assertEquals(3, it.gameConfig.operandA); assertEquals("Ь", answerLabel(it)); assertEquals(setOf("Ь", "Ъ"), it.options.map { o -> o.label }.toSet()) }
+        make("мель", 3).let { assertEquals("Ь", answerLabel(it)) }
+        make("конь", level = 2).let { assertEquals(3, it.gameConfig.operandA) }
+        make("звёзды", letters = listOf("Ё", "Ь")).let { assertEquals("Ё", answerLabel(it)) }
+        val refused = listOf<() -> Unit>({ make("кот") }, { make("небо") }, { make("звёзды") }, { make("деревце") }, { make("семья", 0) }, { make("семья", 9) },
+            { make("семья", 3, listOf("Е", "Ё")) }, { make("семья", letters = listOf("Ь")) }, { make("семья", letters = listOf("Ь", "А")) }, { make("home") })
+        refused.forEachIndexed { i, build -> assertTrue("case $i", runCatching(build).exceptionOrNull() is GenerationException) }
+    }
+
+    @Test fun `SPLIT_CHOICE and SPLIT_WORD know the syllables`() {
+        forAll(ActivityType.SPLIT_CHOICE) { level, g ->
+            val word = g.gameConfig.word!!; val right = answerLabel(g); val labels = g.options.map { it.label!! }
+            assertEquals(WordPool.syllables(word), g.gameConfig.syllables); assertEquals(g.gameConfig.syllables.joinToString("-"), right)
+            assertTrue(g.gameConfig.syllables.size in listOf(2..2, 3..3, 2..3)[level - 1])
+            assertEquals(3, labels.toSet().size); assertTrue(word in labels)
+            labels.forEach { assertEquals(word, it.replace("-", "")) }
+            val wrong = labels.single { it != word && it != right }
+            assertEquals(right.count { it == '-' }, wrong.count { it == '-' }); assertTrue(wrong.split("-").all { it.isNotEmpty() })
+        }
+        forAll(ActivityType.SPLIT_WORD) { level, g ->
+            val word = g.gameConfig.word!!; val syllables = g.gameConfig.syllables
+            assertTrue(syllables.size in listOf(2..2, 3..3, 3..4)[level - 1])
+            assertEquals(word.length - 1, g.options.size); assertEquals((0 until word.length - 1).toList(), g.options.map { it.cellIndex })
+            g.options.forEach { gap -> assertEquals(word.take(gap.cellIndex!! + 1) + "-" + word.drop(gap.cellIndex + 1), gap.label) }
+            assertEquals(syllables.size - 1, g.options.count { it.isTarget == true })
+            val cuts = g.options.filter { it.isTarget == true }.map { it.cellIndex!! + 1 }
+            assertEquals(syllables, (listOf(0) + cuts + word.length).zipWithNext { a, b -> word.substring(a, b) })
+        }
+        val own = GameGenerator.generate(ActivityType.SPLIT_CHOICE, GameExerciseConfig(generate = true, level = 1, word = "мама"), Random(1))
+        assertEquals(setOf("МА-МА", "МАМ-А", "МАМА"), own.options.map { it.label }.toSet())
+        for (type in listOf(ActivityType.SPLIT_CHOICE, ActivityType.SPLIT_WORD)) for (word in listOf("ложка", "дом", "семья", "аэ", "мa")) if (type != ActivityType.SPLIT_WORD || word != "аэ")
+            assertTrue("$type $word", runCatching { GameGenerator.generate(type, GameExerciseConfig(generate = true, level = 1, word = word), Random(1)) }.exceptionOrNull() is GenerationException)
+    }
+
+    @Test fun `FIND_WORDS and SORT_LETTERS put every word where it belongs`() {
+        val sounds = mutableSetOf<String?>()
+        for (constraint in listOf(null, "Ь", "Ъ")) forAll(ActivityType.FIND_WORDS, GameExerciseConfig(sound = constraint)) { level, g ->
+            val sound = g.gameConfig.sound!!; sounds += sound; if (constraint != null) assertEquals(constraint, sound)
+            assertEquals(listOf(6, 8, 9)[level - 1], g.options.size); assertEquals(listOf(3, 4, 4)[level - 1], g.options.count { it.isTarget == true })
+            assertEquals(g.options.size, g.options.map { it.label }.toSet().size)
+            g.options.forEach { assertEquals(it.label, it.label!!.uppercase().contains(sound), it.isTarget); assertEquals(it.label, it.label.lowercase()) }
+        }
+        assertEquals(setOf<String?>("Ь", "Ъ"), sounds)
+
+        val pairs = WordPool.Letters.flatMap { a -> WordPool.Letters.filter { it != a }.map { listOf(a, it) } }
+        for (labels in listOf(emptyList(), WordPool.Letters, listOf("Ь", "Ъ", "Ё")) + pairs) forAll(ActivityType.SORT_LETTERS, GameExerciseConfig(groupLabels = labels)) { level, g ->
+            val baskets = g.gameConfig.groupLabels
+            assertEquals(labels.ifEmpty { listOf(listOf("Е", "Ё"), listOf("Ь", "Ъ"), listOf("Ь", "Ъ", "Е", "Ё"))[level - 1] }, baskets)
+            assertEquals(baskets.toSet(), g.options.map { it.groupKey }.toSet()); assertEquals(g.options.size, g.options.map { it.label }.toSet().size)
+            if (labels.isEmpty()) { assertEquals(listOf(4, 6, 8)[level - 1], g.options.size); assertEquals(1, g.options.groupingBy { it.groupKey }.eachCount().values.toSet().size) }
+            g.options.forEach { word ->
+                assertEquals(word.groupKey, word.label!!.uppercase()[word.sequenceIndex!!].toString())
+                if (baskets.size == 2) assertFalse("${word.label} fits both $baskets", baskets.all { it in word.label.uppercase() })
+            }
+        }
+    }
+
+    @Test fun `SAY_WORD carries exactly one condition and no options`() {
+        val signs = mutableSetOf<String?>()
+        forAll(ActivityType.SAY_WORD) { level, g ->
+            assertTrue(g.options.isEmpty()); assertTrue((g.gameConfig.operandA == null) != (g.gameConfig.sound == null))
+            if (level == 3) signs += g.gameConfig.sound else assertEquals(level + 1, g.gameConfig.operandA)
+        }
+        assertEquals(setOf<String?>("Ь", "Ъ"), signs)
+        forAll(ActivityType.SAY_WORD, GameExerciseConfig(sound = "р")) { _, g -> assertEquals("Р", g.gameConfig.sound); assertNull(g.gameConfig.operandA) }
+        forAll(ActivityType.SAY_WORD, GameExerciseConfig(operandA = 4)) { _, g -> assertEquals(4, g.gameConfig.operandA); assertNull(g.gameConfig.sound) }
+    }
+
+    @Test fun `TOWERS puts the numbers of the level along the road`() {
+        val orders = mutableSetOf<List<Int>>(); val seen = mutableSetOf<Int>()
+        forAll(ActivityType.TOWERS) { level, g ->
+            val numbers = g.options.map { it.sequenceIndex!! }
+            assertEquals(numbers.map { it.toString() }, g.options.map { it.label })
+            assertTrue(g.options.all { it.groupKey == null && it.isTarget == null && it.localImageAssetKey == null })
+            assertEquals(GameExerciseConfig(generate = true, level = level), g.gameConfig)
+            when (level) {
+                1 -> assertEquals(listOf(1, 2, 3), numbers)
+                2 -> assertEquals(listOf(1, 2, 3, 4, 5), numbers)
+                else -> {
+                    assertEquals(5, numbers.toSet().size); assertEquals(5, numbers.size); assertTrue(numbers.all { it in 1..10 })
+                    assertNotEquals(numbers.sorted(), numbers); orders += numbers; seen += numbers
+                }
+            }
+        }
+        assertTrue(orders.size > 10); assertEquals((1..10).toSet(), seen)
+    }
+
     @Test fun `generation is deterministic for a seed and varies between seeds`() {
         for (type in GameGenerator.Supported) {
             val config = GameExerciseConfig(generate = true, level = 2)
             val a = GameGenerator.generate(type, config, Random(42)); val b = GameGenerator.generate(type, config, Random(42))
             assertEquals(type.name, a, b)
-            if (type != ActivityType.SYLLABLES) {
+            // SAY_WORD has only its condition, fixed on levels 1 and 2; TOWERS is 1..5 in order on level 2.
+            if (type != ActivityType.SYLLABLES && type != ActivityType.SAY_WORD && type != ActivityType.TOWERS) {
                 val variants = (0 until 20).map { seed -> GameGenerator.generate(type, config, Random(seed)).let { g -> g.options.map { it.copy(id = "") } to g.gameConfig } }.toSet()
                 assertTrue("$type always generates the same variant", variants.size > 1)
             }
@@ -455,7 +625,19 @@ class GameGeneratorTest {
             ActivityType.BASKET to GameExerciseConfig(container = "box"),
             ActivityType.ARROWS to GameExerciseConfig(gridSize = 12),
             ActivityType.WORD_BUILD to GameExerciseConfig(imageAssetKey = "exercise_mama"),
-            ActivityType.MAZE to GameExerciseConfig()
+            ActivityType.MAZE to GameExerciseConfig(),
+            ActivityType.FIRST_SOUND to GameExerciseConfig(groupLabels = listOf("Б")),
+            ActivityType.FIRST_SOUND to GameExerciseConfig(groupLabels = listOf("Б", "М")),
+            ActivityType.FIRST_SOUND to GameExerciseConfig(groupLabels = listOf("Б", "П"), imageAssetKey = "photo_cat"),
+            ActivityType.FIRST_SOUND to GameExerciseConfig(imageAssetKey = "exercise_apple"),
+            ActivityType.FIRST_SOUND to GameExerciseConfig(imageAssetKey = "photo_unknown"),
+            ActivityType.INSERT_LETTER to GameExerciseConfig(operandA = 2),
+            ActivityType.FIND_WORDS to GameExerciseConfig(sound = "Р"),
+            ActivityType.SORT_LETTERS to GameExerciseConfig(groupLabels = listOf("Ь")),
+            ActivityType.SORT_LETTERS to GameExerciseConfig(groupLabels = listOf("Ь", "О")),
+            ActivityType.SAY_WORD to GameExerciseConfig(operandA = 2, sound = "Ь"),
+            ActivityType.SAY_WORD to GameExerciseConfig(operandA = 5),
+            ActivityType.SAY_WORD to GameExerciseConfig(sound = "ШЩ")
         ).forEach { (type, config) ->
             val error = runCatching { GameGenerator.generate(type, config.copy(generate = true, level = 1), Random(1)) }.exceptionOrNull()
             assertTrue("$type $config must fail", error is GenerationException)

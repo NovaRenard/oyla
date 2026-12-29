@@ -151,18 +151,180 @@ class GeneratedGamesTest {
         val exercise = fixture.create(ActivityType.PHONETICS, GameExerciseConfigDto(generate = true, level = 2, word = "Кит"))
         fixture.loadCreated(exercise.id); fixture.startCurrent()
         val letters = fixture.snapshot().options.sortedBy { it.position }
-        assertEquals(listOf("К", "И", "Т"), letters.map { it.label }); assertEquals(listOf("C", "V", "C"), letters.map { it.groupKey })
-        assertEquals(listOf("V", "C"), fixture.state(DeviceRole.CHILD).exercise?.gameConfig?.groupLabels)
+        assertEquals(listOf("К", "И", "Т"), letters.map { it.label }); assertEquals(listOf("S", "V", "H"), letters.map { it.groupKey })
+        assertEquals(listOf("V", "H", "S"), fixture.state(DeviceRole.CHILD).exercise?.gameConfig?.groupLabels)
         val wrong = fixture.answer(letters[0].id, "V")
         assertFalse(wrong.isCorrect); assertEquals("К → красный", wrong.selectedOptionLabel); assertEquals("V", wrong.secondaryValue); assertEquals(3, wrong.progressTotal)
-        assertApiError(400) { fixture.answer(letters[0].id, "S") } // green is gone
+        assertApiError(400) { fixture.answer(letters[0].id, "C") } // not on the three-colour palette
         assertApiError(400) { fixture.answer(letters[0].id, null) }
-        val right = fixture.answer(letters[0].id, "C")
-        assertTrue(right.isCorrect); assertEquals("К → синий", right.selectedOptionLabel); assertEquals(1, right.progressDone)
-        assertApiError(409) { fixture.answer(letters[0].id, "C") }
+        val right = fixture.answer(letters[0].id, "S")
+        assertTrue(right.isCorrect); assertEquals("К → зелёный", right.selectedOptionLabel); assertEquals(1, right.progressDone)
+        assertApiError(409) { fixture.answer(letters[0].id, "S") }
         fixture.answer(letters[1].id, "V")
-        val done = fixture.answer(letters[2].id, "C")
+        val done = fixture.answer(letters[2].id, "H")
         assertEquals(ExerciseStatus.COMPLETED, done.exerciseStatus); assertEquals("Т → синий", done.selectedOptionLabel)
+    }
+
+    @Test fun `PHONETICS leaves the signs grey and out of the progress`() = runBlocking {
+        val fixture = Fixture()
+        val exercise = fixture.create(ActivityType.PHONETICS, GameExerciseConfigDto(generate = true, level = 3, word = "семья"))
+        fixture.loadCreated(exercise.id); fixture.startCurrent()
+        val letters = fixture.snapshot().options
+        assertEquals(listOf("S", "V", "S", "N", "V"), letters.map { it.groupKey }); assertEquals(4, fixture.state(DeviceRole.CHILD).progressTotal)
+        listOf("H", "S", "V", "N").forEach { colour -> assertApiError(400) { fixture.answer(letters[3].id, colour) } }
+        assertEquals(0, fixture.state(DeviceRole.CHILD).attemptCount)
+        letters.filter { it.groupKey != "N" }.dropLast(1).forEach { assertEquals(ExerciseStatus.RUNNING, fixture.answer(it.id, it.groupKey).exerciseStatus) }
+        val done = fixture.answer(letters.last().id, "V")
+        assertEquals(ExerciseStatus.COMPLETED, done.exerciseStatus); assertEquals(4, done.progressDone); assertEquals(4, done.progressTotal)
+    }
+
+    @Test fun `a lesson that started with two colours can still be finished`() = runBlocking {
+        val fixture = Fixture()
+        fixture.loadSnapshots(listOf(ExerciseSnapshot(id(742).toString(), ActivityType.PHONETICS, "Раскрась", "Раскрась", gameConfig = kz.oyla.server.model.GameExerciseConfig(generate = true, level = 2, word = "КИТ", groupLabels = listOf("V", "C")),
+            options = listOf("К" to "C", "И" to "V", "Т" to "C").mapIndexed { i, (letter, group) -> kz.oyla.server.model.ExerciseSnapshotOption("l$i", letter, position = i + 1, groupKey = group) })))
+        fixture.startCurrent(); fixture.solveCurrent()
+        assertEquals(ExerciseStatus.COMPLETED, fixture.current().status)
+    }
+
+    @Test fun `standard texts follow the level of the lesson and the drawn letter`() = runBlocking {
+        val fixture = Fixture()
+        suspend fun text(n: Int, level: Int) = fixture.content.snapshotItems(fixture.center, listOf(kz.oyla.server.model.dto.LessonPlanItemInput(id(n).toString(), 1, level))).single()
+        val two = "Гласные раскрась красным, согласные — синим"; val three = "Гласные — красным, твёрдые — синим, мягкие — зелёным"
+        assertEquals(two, text(741, 1).instructionText); assertEquals(three, text(741, 2).instructionText); assertEquals(two, text(742, 1).instructionText); assertEquals(three, text(743, 3).instructionText)
+        assertEquals("Придумай слово из двух слогов", text(1241, 1).instructionText); assertEquals("Придумай слово из трёх слогов", text(1241, 2).instructionText)
+        text(1243, 3).let { assertEquals(if (it.gameConfig?.sound == "Ь") "Придумай слово с мягким знаком" else "Придумай слово с твёрдым знаком", it.instructionText) }
+        text(1261, 1).let { assertEquals(if (it.gameConfig?.sound == "Ь") "Найди все слова с мягким знаком" else "Найди все слова с твёрдым знаком", it.instructionText) }
+        // A methodist's own text stays.
+        val own = fixture.create(ActivityType.PHONETICS, GameExerciseConfigDto(generate = true, level = 2))
+        fixture.loadCreated(own.id); assertEquals("Инструкция", fixture.snapshot().instructionText)
+    }
+
+    // ---------- sounds, letters, syllables (V23) ----------
+
+    @Test fun `FIRST_SOUND INSERT_LETTER and SPLIT_CHOICE are judged like a single choice`() = runBlocking {
+        for (n in listOf(1201, 1213, 1252, 1253, 1221, 1223)) {
+            val fixture = Fixture(n); fixture.load(n); fixture.startCurrent()
+            val snapshot = fixture.snapshot(); val right = fixture.correctLabel()
+            assertNull(fixture.state(DeviceRole.CHILD).correctOptionId); assertEquals(snapshot.correctOptionId, fixture.state(DeviceRole.SPECIALIST).correctOptionId)
+            assertTrue(fixture.state(DeviceRole.CHILD).exercise!!.options.all { it.isTarget == null })
+            val wrong = fixture.answer(snapshot.options.first { it.id != snapshot.correctOptionId }.id)
+            assertFalse(wrong.isCorrect); assertEquals(ExerciseStatus.RUNNING, wrong.exerciseStatus)
+            val done = fixture.answer(snapshot.correctOptionId!!)
+            assertEquals(ExerciseStatus.COMPLETED, done.exerciseStatus); assertEquals(right, done.selectedOptionLabel); assertEquals(1, done.progressTotal)
+        }
+    }
+
+    @Test fun `SPLIT_WORD and FIND_WORDS count the right places once`() = runBlocking {
+        for (n in listOf(1233, 1262)) {
+            val fixture = Fixture(n); fixture.load(n); fixture.startCurrent()
+            val shown = fixture.state(DeviceRole.CHILD).exercise!!.options
+            val targets = shown.filter { it.isTarget == true }; val other = shown.first { it.isTarget == false }
+            assertEquals(targets.size, fixture.state(DeviceRole.CHILD).progressTotal)
+            fixture.answer(other.id, "лишнее").let { assertFalse(it.isCorrect); assertEquals(other.label, it.selectedOptionLabel); assertNull(it.secondaryValue); assertEquals(0, it.progressDone) }
+            fixture.answer(targets[0].id).let { assertTrue(it.isCorrect); assertEquals(1, it.progressDone) }
+            assertApiError(409) { fixture.answer(targets[0].id) }; assertApiError(400) { fixture.answer(UUID.randomUUID().toString()) }
+            targets.drop(1).forEach { fixture.answer(it.id) }
+            assertEquals(ExerciseStatus.COMPLETED, fixture.current().status); assertEquals(targets.map { it.id }, fixture.state(DeviceRole.SPECIALIST).solvedOptionIds)
+        }
+    }
+
+    @Test fun `SORT_LETTERS needs a basket of the exercise`() = runBlocking {
+        val fixture = Fixture(); fixture.load(1272); fixture.startCurrent()
+        val words = fixture.state(DeviceRole.CHILD).exercise!!.options
+        assertEquals(6, words.size); assertTrue(words.all { it.sequenceIndex != null && it.groupKey in listOf("Ь", "Ъ") })
+        val word = words.first { it.groupKey == "Ь" }
+        assertApiError(400) { fixture.answer(word.id, null) }; assertApiError(400) { fixture.answer(word.id, "Е") }
+        fixture.answer(word.id, "Ъ").let { assertFalse(it.isCorrect); assertEquals("${word.label} → Ъ", it.selectedOptionLabel); assertEquals("Ъ", it.secondaryValue); assertEquals(6, it.progressTotal) }
+        fixture.answer(word.id, "Ь").let { assertTrue(it.isCorrect); assertEquals("${word.label} → Ь", it.selectedOptionLabel); assertEquals(1, it.progressDone) }
+        assertApiError(409) { fixture.answer(word.id, "Ь") }
+        words.filter { it.id != word.id }.forEach { fixture.answer(it.id, it.groupKey) }
+        assertEquals(ExerciseStatus.COMPLETED, fixture.current().status)
+    }
+
+    @Test fun `SAY_WORD is finished by the specialist without a whiteboard`() = runBlocking {
+        // The fixture has no whiteboard service at all.
+        val fixture = Fixture(); fixture.load(1241, 1221)
+        val id = fixture.current().id.toString()
+        assertApiError(409) { fixture.service.completeWhiteboard(fixture.specialist, id) } // not started yet
+        fixture.startCurrent()
+        val state = fixture.state(DeviceRole.CHILD)
+        assertNull(state.whiteboardState); assertEquals(0, state.progressTotal); assertEquals(2, state.exercise?.gameConfig?.operandA); assertTrue(state.exercise!!.options.isEmpty())
+        assertApiError(409) { fixture.answer("слово") }
+        assertApiError(403) { fixture.service.completeWhiteboard(fixture.child, id) }
+        assertEquals(ExerciseStatus.COMPLETED, fixture.service.completeWhiteboard(fixture.specialist, id).exerciseStatus)
+        assertApiError(409) { fixture.service.completeWhiteboard(fixture.specialist, id) }
+        fixture.next(); fixture.startCurrent()
+        assertApiError(409) { fixture.service.completeWhiteboard(fixture.specialist, fixture.current().id.toString()) } // a choice ends with an answer
+        fixture.solveCurrent()
+        val spoken = fixture.service.summary(fixture.specialist).exercises.first()
+        assertEquals(ActivityType.SAY_WORD, spoken.activityType); assertEquals(0, spoken.attemptCount); assertNull(spoken.strokeCount)
+    }
+
+    @Test fun `a lesson of every V23 type completes and summarises`() = runBlocking {
+        for (n in 911..913) {
+            val fixture = Fixture(n); fixture.loadSnapshots(fixture.content.snapshotTemplate(fixture.center, id(n)).exercises)
+            val count = fixture.content.snapshotTemplate(fixture.center, id(n)).exercises.size
+            repeat(count) { index -> fixture.startCurrent(); fixture.solveCurrent(); assertEquals(ExerciseStatus.COMPLETED, fixture.current().status); if (index < count - 1) fixture.next() }
+            assertEquals(count, fixture.service.summary(fixture.specialist).completedExercises)
+        }
+    }
+
+    @Test fun `V23 games keep only their own constraints`() = runBlocking {
+        val fixture = Fixture()
+        val everything = GameExerciseConfigDto(generate = true, level = 1, mathOp = "+", gridSize = 5, category = "fruit", imageAssetKey = "photo_cat", groupLabels = listOf(" г", "к "), operandB = 3)
+        val first = fixture.create(ActivityType.FIRST_SOUND, everything)
+        assertEquals(listOf("Г", "К"), first.gameConfig?.groupLabels); assertEquals("photo_cat", first.gameConfig?.imageAssetKey); assertNull(first.gameConfig?.mathOp); assertNull(first.gameConfig?.category)
+        fixture.loadCreated(first.id); assertEquals("КОТ", fixture.snapshot().gameConfig?.word)
+        val insert = fixture.create(ActivityType.INSERT_LETTER, GameExerciseConfigDto(generate = true, level = 1, word = "конь", operandA = 3, sound = "Р"))
+        assertEquals("КОНЬ", insert.gameConfig?.word); assertEquals(3, insert.gameConfig?.operandA); assertNull(insert.gameConfig?.sound)
+        val split = fixture.create(ActivityType.SPLIT_WORD, GameExerciseConfigDto(generate = true, level = 1, word = "мимоза", syllables = listOf("МИ", "МО")))
+        assertEquals("МИМОЗА", split.gameConfig?.word); assertEquals(emptyList<String>(), split.gameConfig?.syllables)
+        assertEquals("Ъ", fixture.create(ActivityType.FIND_WORDS, GameExerciseConfigDto(generate = true, level = 1, sound = "ъ")).gameConfig?.sound)
+        assertEquals(3, fixture.create(ActivityType.SAY_WORD, GameExerciseConfigDto(generate = true, level = 1, operandA = 3)).gameConfig?.operandA)
+        assertRejected(fixture, ActivityType.SPLIT_CHOICE, GameExerciseConfigDto(generate = true, level = 1, word = "ложка"),
+            "В слове «ложка» рядом стоят согласные, и его можно разделить по-разному. Возьмите слово, где между гласными одна согласная")
+        assertRejected(fixture, ActivityType.INSERT_LETTER, GameExerciseConfigDto(generate = true, level = 1, word = "небо"), "Слово «небо» читается и с Е, и с Ё. Возьмите другое слово")
+        assertRejected(fixture, ActivityType.COUNT, GameExerciseConfigDto(generate = true, level = 1, imageAssetKey = "photo_cat"), "Эта картинка есть только в игре «С какого звука начинается слово?». Выберите другую")
+        V23Types.forEach { type ->
+            assertRejected(fixture, type, GameExerciseConfigDto(), "Это упражнение составляется автоматически: включите генерацию и выберите уровень от 1 до 3")
+            (1..3).forEach { level -> assertEquals(GameExerciseConfigDto(generate = true, level = level), fixture.create(type, GameExerciseConfigDto(generate = true, level = level)).gameConfig) }
+        }
+    }
+
+    // ---------- towers (V24) ----------
+
+    @Test fun `TOWERS checks a confirmed tower and refuses a broken or repeated one`() = runBlocking {
+        val fixture = Fixture(); fixture.load(1402); fixture.startCurrent()
+        val shown = fixture.state(DeviceRole.CHILD)
+        val plates = shown.exercise!!.options
+        assertEquals(listOf("1", "2", "3", "4", "5"), plates.map { it.label }); assertEquals(listOf(1, 2, 3, 4, 5), plates.map { it.sequenceIndex })
+        assertEquals(0, shown.progressDone); assertEquals(5, shown.progressTotal); assertNull(shown.correctOptionId)
+        val five = plates[4]
+        for (broken in listOf(null, "", " 5", "05", "0", "-5", "5.0", "+5", "five", "13", "99", "100", "٥")) assertApiError(400) { fixture.answer(five.id, broken) }
+        assertApiError(400) { fixture.answer(UUID.randomUUID().toString(), "5") }
+        assertNull("a refused move is not an attempt", fixture.state(DeviceRole.CHILD).latestAnswer)
+        fixture.answer(five.id, "4").let { assertFalse(it.isCorrect); assertEquals("5 → 4 кубика", it.selectedOptionLabel); assertEquals("4", it.secondaryValue); assertEquals(0, it.progressDone); assertEquals(5, it.progressTotal) }
+        fixture.answer(five.id, "12").let { assertFalse(it.isCorrect); assertEquals("5 → 12 кубиков", it.selectedOptionLabel) }
+        // Any order: the last plate first.
+        fixture.answer(five.id, "5").let { assertTrue(it.isCorrect); assertEquals("5 → 5 кубиков", it.selectedOptionLabel); assertEquals(1, it.progressDone); assertEquals(ExerciseStatus.RUNNING, it.exerciseStatus) }
+        assertApiError(409) { fixture.answer(five.id, "5") }; assertApiError(409) { fixture.answer(five.id, "3") }
+        fixture.answer(plates[0].id, "1").let { assertEquals("1 → 1 кубик", it.selectedOptionLabel); assertEquals(2, it.progressDone) }
+        assertEquals(listOf(five.id, plates[0].id), fixture.state(DeviceRole.SPECIALIST).solvedOptionIds)
+        listOf(2, 1, 3).map { plates[it] }.forEach { fixture.answer(it.id, it.label) }
+        assertEquals(ExerciseStatus.COMPLETED, fixture.current().status)
+        val summary = fixture.service.summary(fixture.specialist).exercises.single()
+        assertEquals(ActivityType.TOWERS, summary.activityType); assertEquals(7, summary.attemptCount); assertEquals(2, summary.incorrectAttempts); assertFalse(summary.firstAttemptCorrect)
+    }
+
+    @Test fun `a lesson of every TOWERS level completes and only the level is configurable`() = runBlocking {
+        val fixture = Fixture(seed = 3); fixture.load(1401, 1402, 1403)
+        repeat(3) { index -> fixture.startCurrent(); fixture.solveCurrent(); assertEquals(ExerciseStatus.COMPLETED, fixture.current().status); if (index < 2) fixture.next() }
+        assertEquals(3, fixture.service.summary(fixture.specialist).firstAttemptCorrectCount)
+        assertRejected(fixture, ActivityType.TOWERS, GameExerciseConfigDto(), "Это упражнение составляется автоматически: включите генерацию и выберите уровень от 1 до 3")
+        assertRejected(fixture, ActivityType.TOWERS, GameExerciseConfigDto(generate = true, level = 4), "Уровень сложности должен быть от 1 до 3")
+        assertRejected(fixture, ActivityType.TOWERS, GameExerciseConfigDto(generate = true, level = 1), "Варианты этого упражнения составляются автоматически", listOf(ExerciseOptionInput(label = "3")))
+        val created = fixture.create(ActivityType.TOWERS, GameExerciseConfigDto(generate = true, level = 3, operandA = 7, countValue = 4, word = "дом", groupLabels = listOf("1")))
+        assertEquals(GameExerciseConfigDto(generate = true, level = 3), created.gameConfig)
     }
 
     @Test fun `LABEL_SCENE matches words to objects`() = runBlocking {
@@ -458,7 +620,7 @@ class GeneratedGamesTest {
         assertRejected(fixture, ActivityType.MAZE, GameExerciseConfigDto(generate = true, level = 1, mazeLayout = "wave"), "Для этого вида упражнения генерация недоступна")
         assertRejected(fixture, ActivityType.CATEGORY_HOUSE, GameExerciseConfigDto(generate = true, level = 1, category = "динозавры"), "Неизвестная категория картинок")
         assertRejected(fixture, ActivityType.POP, GameExerciseConfigDto(generate = true, level = 1, sound = "Щ"), "Нет картинок со звуком Щ")
-        assertRejected(fixture, ActivityType.PHONETICS, GameExerciseConfigDto(generate = true, level = 2, word = "мышь"), "Для раскраски звуков нужно слово без Ь и Ъ")
+        assertRejected(fixture, ActivityType.PHONETICS, GameExerciseConfigDto(generate = true, level = 1, word = "мышь"), "На первом уровне для раскраски звуков нужно слово без Ь и Ъ")
         assertRejected(fixture, ActivityType.MATH, GameExerciseConfigDto(generate = true, level = 1, mathOp = "÷"), "Действие должно быть +, -, × или ±")
         ActivityType.entries.filter { it.name in NewTypes }.forEach { type ->
             val created = fixture.create(type, GameExerciseConfigDto(generate = true, level = 2))
@@ -548,7 +710,7 @@ class GeneratedGamesTest {
             when (snapshot.activityType) {
                 ActivityType.MATH, ActivityType.PAIRS, ActivityType.PARTS -> answer(checkNotNull(snapshot.correctOptionId))
                 ActivityType.TYPE_WORD -> config!!.word!!.forEach { letter -> answer(options.first { it.label == letter.toString() }.id) }
-                ActivityType.PHONETICS -> options.forEach { answer(it.id, it.groupKey) }
+                ActivityType.PHONETICS -> options.filter { it.groupKey != "N" }.forEach { answer(it.id, it.groupKey) }
                 ActivityType.LABEL_SCENE -> options.forEach { answer(it.id, it.id) }
                 ActivityType.PARKING -> options.forEach { answer(it.id, it.groupKey) }
                 ActivityType.CATEGORY_HOUSE, ActivityType.MISSING -> options.filter { it.isTarget == true }.forEach { answer(it.id) }
@@ -561,6 +723,11 @@ class GeneratedGamesTest {
                 ActivityType.SEQUENCE -> options.forEach { answer(it.id, it.position.toString()) }
                 ActivityType.DIRECTIONS -> options.forEach { answer(it.id, it.groupKey) }
                 ActivityType.GRID_MATH -> options.filter { it.groupKey == "R" && it.isTarget == true }.forEach { answer(it.id) }
+                ActivityType.FIRST_SOUND, ActivityType.INSERT_LETTER, ActivityType.SPLIT_CHOICE -> answer(checkNotNull(snapshot.correctOptionId))
+                ActivityType.SPLIT_WORD, ActivityType.FIND_WORDS -> options.filter { it.isTarget == true }.forEach { answer(it.id) }
+                ActivityType.SORT_LETTERS -> options.forEach { answer(it.id, it.groupKey) }
+                ActivityType.TOWERS -> options.forEach { answer(it.id, it.sequenceIndex.toString()) }
+                ActivityType.SAY_WORD -> service.completeWhiteboard(specialist, current().id.toString())
                 else -> error("not a new type")
             }
         }
@@ -584,6 +751,7 @@ class GeneratedGamesTest {
     private companion object {
         val NewTypes = setOf("MATH", "PAIRS", "PARTS", "TYPE_WORD", "PHONETICS", "LABEL_SCENE", "BASKET", "CATEGORY_HOUSE", "MISSING", "PARKING", "ARROWS")
         val V18Types = listOf(ActivityType.HEIGHTS, ActivityType.CLOCK, ActivityType.SEQUENCE, ActivityType.DIRECTIONS, ActivityType.GRID_MATH)
+        val V23Types = listOf(ActivityType.FIRST_SOUND, ActivityType.INSERT_LETTER, ActivityType.SPLIT_CHOICE, ActivityType.SPLIT_WORD, ActivityType.FIND_WORDS, ActivityType.SORT_LETTERS, ActivityType.SAY_WORD)
         fun id(suffix: Int): UUID = UUID.fromString("00000000-0000-0000-0000-%012d".format(suffix))
     }
 }

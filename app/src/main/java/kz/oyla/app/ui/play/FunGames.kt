@@ -74,9 +74,9 @@ import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** Picture from gameConfig (local key or uploaded image), used by SYLLABLES and COUNT. */
+/** Picture from gameConfig (local key or uploaded image), used by SYLLABLES, COUNT and FIRST_SOUND. */
 @Composable
-private fun ConfigPicture(exercise: ExerciseUiModel, mediaToken: String?, modifier: Modifier, silhouette: Boolean = false) {
+internal fun ConfigPicture(exercise: ExerciseUiModel, mediaToken: String?, modifier: Modifier, silhouette: Boolean = false) {
     val config = exercise.gameConfig
     val filter = if (silhouette) ColorFilter.tint(Color(0x4D1E1450)) else null
     when {

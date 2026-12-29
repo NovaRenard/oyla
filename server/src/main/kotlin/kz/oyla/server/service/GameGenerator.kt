@@ -20,7 +20,7 @@ class GenerationException(message: String) : IllegalArgumentException(message)
 /**
  * Pure generators `(type, config, random) → GeneratedExercise` for every game type that supports
  * `generate = true` (docs/game-generation-contract.md). Fields already set in [GameExerciseConfig]
- * are constraints; everything else is chosen from [PicturePool] by the level table. Option ids are
+ * are constraints; everything else is chosen from [PicturePool] and [WordPool] by the level table. Option ids are
  * fresh UUIDs drawn from [Random], so a fixed seed reproduces the same variant.
  */
 object GameGenerator {
@@ -28,6 +28,11 @@ object GameGenerator {
     const val ShapeCategory = "shape"
     const val Vowel = "V"
     const val Consonant = "C"
+    /** PHONETICS levels 2–3: hard and soft consonants. */
+    const val Hard = "H"
+    const val Soft = "S"
+    /** PHONETICS: Ь and Ъ have no sound, so they are never painted. */
+    const val NoSound = "N"
     const val Container = "basket"
     const val Bottle = "bottle"
     const val CandyKey = "exercise_candy"
@@ -36,10 +41,16 @@ object GameGenerator {
         ActivityType.ODD_ONE, ActivityType.COUNT, ActivityType.MEMORY, ActivityType.SHADOW, ActivityType.REMEMBER, ActivityType.SYLLABLES,
         ActivityType.WORD_BUILD, ActivityType.POP, ActivityType.SORT, ActivityType.MATH, ActivityType.PAIRS, ActivityType.PARTS, ActivityType.TYPE_WORD,
         ActivityType.PHONETICS, ActivityType.LABEL_SCENE, ActivityType.BASKET, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING, ActivityType.PARKING, ActivityType.ARROWS,
-        ActivityType.HEIGHTS, ActivityType.CLOCK, ActivityType.SEQUENCE, ActivityType.DIRECTIONS, ActivityType.GRID_MATH
+        ActivityType.HEIGHTS, ActivityType.CLOCK, ActivityType.SEQUENCE, ActivityType.DIRECTIONS, ActivityType.GRID_MATH,
+        ActivityType.FIRST_SOUND, ActivityType.INSERT_LETTER, ActivityType.SPLIT_CHOICE, ActivityType.SPLIT_WORD, ActivityType.FIND_WORDS, ActivityType.SORT_LETTERS, ActivityType.SAY_WORD,
+        ActivityType.TOWERS
     )
     val MathOps = setOf("+", "-", "×", "±")
     val GridMathOps = setOf("+", "-", "±")
+
+    /** TOWERS: the biggest number on a plate, and how many bricks a child can put on one (two too many are possible). */
+    const val MaxTower = 10
+    const val TowerCap = MaxTower + 2
 
     /** HEIGHTS: the two questions, asked in this order. */
     const val Lowest = "LOW"
@@ -82,6 +93,9 @@ object GameGenerator {
     fun generate(type: ActivityType, config: GameExerciseConfig, random: Random): GeneratedExercise {
         val level = (config.level ?: 1).also { if (it !in 1..3) throw GenerationException("Уровень сложности должен быть от 1 до 3") }
         val base = config.copy(generate = true, level = level, imageUrl = null, targetOptionId = null)
+        if (type != ActivityType.FIRST_SOUND && (listOf(base.imageAssetKey) + base.requirements.map { it.imageAssetKey }).any { PicturePool.isExtended(it) }) {
+            throw GenerationException("Эта картинка есть только в игре «С какого звука начинается слово?». Выберите другую")
+        }
         val context = Context(base, level, random)
         return when (type) {
             ActivityType.ODD_ONE -> context.oddOne()
@@ -109,19 +123,45 @@ object GameGenerator {
             ActivityType.SEQUENCE -> context.sequence()
             ActivityType.DIRECTIONS -> context.directions()
             ActivityType.GRID_MATH -> context.gridMath()
+            ActivityType.FIRST_SOUND -> context.firstSound()
+            ActivityType.INSERT_LETTER -> context.insertLetter()
+            ActivityType.SPLIT_CHOICE -> context.splitChoice()
+            ActivityType.SPLIT_WORD -> context.splitWord()
+            ActivityType.FIND_WORDS -> context.findWords()
+            ActivityType.SORT_LETTERS -> context.sortLetters()
+            ActivityType.SAY_WORD -> context.sayWord()
+            ActivityType.TOWERS -> context.towers()
             else -> throw GenerationException("Для этого вида упражнения генерация недоступна")
         }
     }
 
     /**
-     * Phonetic colour of letter [index] in [word] (upper case): vowels АОУЫЭЕЁИЮЯ are "V" (red), every
-     * consonant is "C" (blue). Hard/soft is deliberately not taught here: two colours at every level.
+     * Phonetic colour of letter [index] in [word] (upper case) at [level]. Vowels АОУЫЭЕЁИЮЯ are "V" (red). Level 1
+     * paints every consonant "C" (blue); levels 2–3 tell hard "H" (blue) from soft "S" (green): Й, Ч, Щ are always
+     * soft, Ж, Ш, Ц always hard, the rest are soft before Е, Ё, И, Ю, Я, Ь. Ь and Ъ have no sound: "N".
      */
-    fun phoneticClass(word: String, index: Int): String =
-        if (word[index].uppercaseChar() in Vowels) Vowel else Consonant
+    fun phoneticClass(word: String, index: Int, level: Int): String {
+        val letter = word[index].uppercaseChar()
+        if (letter in Vowels) return Vowel
+        if (letter in SilentLetters) return NoSound
+        if (level <= 1) return Consonant
+        if (letter in AlwaysHard) return Hard
+        if (letter in AlwaysSoft) return Soft
+        val next = word.getOrNull(index + 1)?.uppercaseChar()
+        return if (next != null && next in Softeners) Soft else Hard
+    }
 
-    /** Words the PHONETICS game may use: Cyrillic letters only and no Ь/Ъ. */
-    fun isPhoneticWord(word: String): Boolean = word.isNotEmpty() && word.all { it in Alphabet } && word.none { it == 'Ь' || it == 'Ъ' }
+    /** PHONETICS colours of a [level], in the order of the child's paint pots. */
+    fun phoneticPalette(level: Int): List<String> = if (level <= 1) listOf(Vowel, Consonant) else listOf(Vowel, Hard, Soft)
+
+    /** Words the PHONETICS game may use at [level]: Cyrillic letters only; Ь and Ъ from level 2 on. */
+    fun isPhoneticWord(word: String, level: Int): Boolean = word.isNotEmpty() && word.all { it in Alphabet } && (level > 1 || word.none { it in SilentLetters })
+
+    /** Letters a child hardly mixes up: made in different places of the mouth. */
+    fun farApart(a: String, b: String): Boolean {
+        val places = listOf("БПВФ", "ГКДТ", "ЖШЗЦ")
+        return places.indexOfFirst { a in it } != places.indexOfFirst { b in it } && setOf(a, b) != setOf("Т", "Ц")
+    }
 
     /** Cells reachable from [start] on a [size]×[size] board without crossing [blocked] cells or cutting their corners. */
     fun reachableCells(size: Int, start: Int, blocked: Set<Int>, diagonals: Boolean): Set<Int> {
@@ -145,6 +185,10 @@ object GameGenerator {
 
     internal const val Alphabet = "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"
     private const val Vowels = "АОУЫЭЕЁИЮЯ"
+    private const val AlwaysHard = "ЖШЦ"
+    private const val AlwaysSoft = "ЙЧЩ"
+    private const val Softeners = "ЕЁИЮЯЬ"
+    private const val SilentLetters = "ЬЪ"
     /** Distractor letters: common letters a child can tell apart. */
     private const val DistractorLetters = "АБВГДЕЖЗИКЛМНОПРСТУФХЧШЭЮЯ"
     private val PopSounds = listOf("Р", "Л", "С", "Ш", "М", "К")
@@ -407,10 +451,10 @@ object GameGenerator {
         }
 
         fun phonetics(): GeneratedExercise {
-            val (word, key) = chosenWord(when (level) { 1 -> 3..4; 2 -> 4..5; else -> 5..7 }) { isPhoneticWord(it.upperWord) }
-            if (!isPhoneticWord(word)) throw GenerationException("Для раскраски звуков нужно слово без Ь и Ъ")
-            val drafts = word.indices.map { index -> Draft(label = word[index].toString(), groupKey = phoneticClass(word, index)) }
-            return finish(drafts, config.copy(word = word, imageAssetKey = key, groupLabels = listOf(Vowel, Consonant)))
+            val (word, key) = chosenWord(when (level) { 1 -> 3..4; 2 -> 4..5; else -> 5..7 }) { isPhoneticWord(it.upperWord, level) }
+            if (!isPhoneticWord(word, level)) throw GenerationException("На первом уровне для раскраски звуков нужно слово без Ь и Ъ")
+            val drafts = word.indices.map { index -> Draft(label = word[index].toString(), groupKey = phoneticClass(word, index, level)) }
+            return finish(drafts, config.copy(word = word, imageAssetKey = key, groupLabels = phoneticPalette(level)))
         }
 
         /** TYPE_WORD/PHONETICS word: the content's word, else its pool picture, else a pool word of [lengths]. */
@@ -600,6 +644,160 @@ object GameGenerator {
             val drafts = a.sorted().map { Draft(groupKey = GridA, cellIndex = it) } + b.sorted().map { Draft(groupKey = GridB, cellIndex = it) } +
                 (0 until cellCount).map { Draft(groupKey = GridResult, cellIndex = it, isTarget = it in result) }
             return finish(drafts, config.copy(gridSize = size, mathOp = op))
+        }
+
+        // ---------- letters, words, syllables ----------
+
+        /** «С какого звука начинается слово?»: a photo and its first letter among the others. */
+        fun firstSound(): GeneratedExercise {
+            val known = PicturePool.FirstSoundPairs.flatMap { it.toList() }
+            val labels = config.groupLabels.map { it.trim().uppercase() }
+            if (labels.isNotEmpty()) {
+                if (labels.size != 2 || labels[0] == labels[1]) throw GenerationException("Нужны две разные буквы")
+                labels.firstOrNull { it !in known }?.let { throw GenerationException("Для буквы «$it» пока нет картинок. Подойдут: ${known.joinToString(", ")}") }
+            }
+            val fixed = config.imageAssetKey?.let { PicturePool.byKey(it) ?: throw GenerationException("Выберите картинку из набора Oyla") }
+            if (fixed != null && labels.isEmpty() && fixed.firstLetter !in known) throw GenerationException("Слово должно начинаться на одну из букв: ${known.joinToString(", ")}")
+            if (fixed != null && labels.isNotEmpty() && fixed.firstLetter !in labels) throw GenerationException("Слово «${fixed.word}» не начинается ни на ${labels[0]}, ни на ${labels[1]}")
+            val answer = fixed?.firstLetter ?: labels.ifEmpty { known }.random(random)
+            val picture = fixed ?: PicturePool.Extended.filter { it.firstLetter == answer }.random(random)
+            val twin = PicturePool.FirstSoundPairs.first { answer == it.first || answer == it.second }.let { if (it.first == answer) it.second else it.first }
+            val letters = when {
+                labels.isNotEmpty() -> labels
+                level == 1 -> listOf(answer, known.filter { farApart(answer, it) }.random(random))
+                level == 2 -> listOf(answer, twin)
+                else -> listOf(answer, twin) + known.filter { it != answer && it != twin }.shuffled(random).take(2)
+            }
+            val drafts = letters.shuffled(random).map { Draft(label = it, correct = it == answer) }
+            return finish(drafts, config.copy(groupLabels = labels, imageAssetKey = picture.key, imageAssetId = null, word = picture.upperWord), choiceLike = true)
+        }
+
+        /** The content's letters of [WordPool.Letters], or an empty list. */
+        fun spellingLetters(): List<String> {
+            val labels = config.groupLabels.map { it.trim().uppercase() }
+            if (labels.isEmpty()) return labels
+            if (labels.size !in 2..4 || labels.toSet().size != labels.size || labels.any { it !in WordPool.Letters }) throw GenerationException("Нужны от 2 до 4 разных букв из Ь, Ъ, Е, Ё")
+            return labels
+        }
+
+        fun levelLetters(): List<String> = when (level) {
+            1 -> listOf(WordPool.Ye, WordPool.Yo)
+            2 -> listOf(WordPool.SoftSign, WordPool.HardSign)
+            else -> WordPool.Letters
+        }
+
+        /** The content's own word, upper case, or null. */
+        fun ownWord(): String? = config.word?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+            ?.also { word -> if (word.length !in 2..12 || word.any { it !in Alphabet }) throw GenerationException("Слово должно состоять из 2–12 русских букв") }
+
+        fun insertLetter(): GeneratedExercise {
+            val fixed = spellingLetters()
+            val own = ownWord()
+            if (own == null && config.operandA != null) throw GenerationException("Укажите слово, в котором пропущена буква")
+            var letters = fixed.ifEmpty { levelLetters() }
+            fun doubtful(word: String, offered: List<String>) = WordPool.isDoubleReading(word) && WordPool.Ye in offered && WordPool.Yo in offered
+            val word: String; val index: Int
+            if (own == null) {
+                // The letter first, so that every letter is asked about equally often.
+                val letter = letters.random(random)
+                val chosen = WordPool.spelling(letter).filter { !doubtful(it.upperWord, letters) }.random(random)
+                word = chosen.upperWord; index = chosen.index
+            } else {
+                word = own
+                val open = word.indices.filter { word[it].toString() in fixed.ifEmpty { WordPool.Letters } }
+                index = config.operandA ?: WordPool.find(word)?.index?.takeIf { it in open }
+                    ?: open.singleOrNull() ?: throw GenerationException(if (open.isEmpty()) "В слове «${word.lowercase()}» нет букв ${fixed.ifEmpty { WordPool.Letters }.joinToString(", ")}" else "Укажите, какую букву в слове «${word.lowercase()}» пропустить")
+                if (index !in word.indices) throw GenerationException("В слове «${word.lowercase()}» нет буквы с таким номером")
+                val letter = word[index].toString()
+                if (letter !in WordPool.Letters) throw GenerationException("Пропустить можно только Ь, Ъ, Е или Ё")
+                if (letter !in letters) {
+                    if (fixed.isNotEmpty()) throw GenerationException("Пропущенной буквы «$letter» нет среди вариантов")
+                    letters = if (letter == WordPool.Ye || letter == WordPool.Yo) listOf(WordPool.Ye, WordPool.Yo) else listOf(WordPool.SoftSign, WordPool.HardSign)
+                }
+                if ((letter == WordPool.Ye || letter == WordPool.Yo) && doubtful(word, letters)) throw GenerationException("Слово «${word.lowercase()}» читается и с Е, и с Ё. Возьмите другое слово")
+            }
+            val drafts = letters.shuffled(random).map { Draft(label = it, correct = it == word[index].toString()) }
+            return finish(drafts, config.copy(groupLabels = fixed, word = word, operandA = index), choiceLike = true)
+        }
+
+        /** The content's word or a pool word of [sizes] syllables, with its syllables. */
+        fun splitWordSource(sizes: IntRange): Pair<String, List<String>> {
+            ownWord()?.let { return it to WordPool.syllables(it) }
+            val size = sizes.random(random)
+            return WordPool.Splittable.map { it to WordPool.syllables(it) }.filter { it.second.size == size }.random(random)
+        }
+
+        fun splitChoice(): GeneratedExercise {
+            val (word, syllables) = splitWordSource(when (level) { 1 -> 2..2; 2 -> 3..3; else -> 2..3 })
+            // One boundary moved by a letter: «МАМ-А», «КО-РОВ-А». The number of dashes gives nothing away.
+            val cuts = syllables.runningFold(0) { at, syllable -> at + syllable.length }
+            fun join(points: List<Int>) = points.zipWithNext { from, to -> word.substring(from, to) }.joinToString("-")
+            val shifted = (1 until cuts.lastIndex).mapNotNull { i ->
+                val moved = if (cuts[i] + 1 < cuts[i + 1]) cuts[i] + 1 else (cuts[i] - 1).takeIf { it > cuts[i - 1] }
+                moved?.let { join(cuts.take(i) + it + cuts.drop(i + 1)) }
+            }
+            if (shifted.isEmpty()) throw GenerationException("Слово «${word.lowercase()}» слишком короткое")
+            val right = syllables.joinToString("-")
+            val drafts = listOf(right, shifted.random(random), word).shuffled(random).map { Draft(label = it, correct = it == right) }
+            return finish(drafts, config.copy(word = word, syllables = syllables), choiceLike = true)
+        }
+
+        fun splitWord(): GeneratedExercise {
+            val (word, syllables) = splitWordSource(when (level) { 1 -> 2..2; 2 -> 3..3; else -> 3..4 })
+            val boundaries = syllables.runningFold(0) { at, syllable -> at + syllable.length }.drop(1).dropLast(1).toSet()
+            val drafts = (1 until word.length).map { at -> Draft(label = "${word.take(at)}-${word.drop(at)}", cellIndex = at - 1, isTarget = at in boundaries) }
+            return finish(drafts, config.copy(word = word, syllables = syllables))
+        }
+
+        fun findWords(): GeneratedExercise {
+            val signs = listOf(WordPool.SoftSign, WordPool.HardSign)
+            val sound = config.sound?.trim()?.uppercase()?.ifEmpty { null }?.also { if (it !in signs) throw GenerationException("Искать можно слова с Ь или с Ъ") } ?: signs.random(random)
+            val total = pick(6, 8, 9); val wanted = pick(3, 4, 4)
+            val targets = WordPool.spelling(sound).shuffled(random).take(wanted)
+            // Half of the others have the other sign, so the child has to look at the sign itself.
+            val rest = WordPool.Spelling.filter { !it.contains(sound) }.shuffled(random)
+            val (otherSign, plain) = rest.partition { word -> signs.any { word.contains(it) } }
+            val others = otherSign.take((total - wanted + 1) / 2).let { it + plain.take(total - wanted - it.size) }
+            val drafts = (targets.map { Draft(label = it.word, isTarget = true) } + others.map { Draft(label = it.word, isTarget = false) }).shuffled(random)
+            return finish(drafts, config.copy(sound = sound))
+        }
+
+        fun sortLetters(): GeneratedExercise {
+            val letters = spellingLetters().ifEmpty { levelLetters() }
+            val total = pick(4, 6, 8)
+            val drafts = letters.flatMapIndexed { i, letter ->
+                // With two baskets a word that has both letters would fit either of them.
+                val words = WordPool.spelling(letter).filter { word -> letters.size > 2 || letters.none { it != letter && word.contains(it) } }
+                words.shuffled(random).take(total / letters.size + if (i < total % letters.size) 1 else 0)
+                    .map { Draft(label = it.word, groupKey = letter, sequenceIndex = it.index) }
+            }.shuffled(random)
+            return finish(drafts, config.copy(groupLabels = letters))
+        }
+
+        /** «Придумай слово»: no options, only the condition — a number of syllables or a letter. */
+        fun sayWord(): GeneratedExercise {
+            val sound = config.sound?.trim()?.uppercase()?.ifEmpty { null }
+            val count = config.operandA
+            if (sound != null && count != null) throw GenerationException("Укажите что-то одно: сколько слогов или какая буква")
+            if (sound != null && (sound.length != 1 || sound[0] !in Alphabet)) throw GenerationException("Нужна одна русская буква")
+            if (count != null && count !in 1..4) throw GenerationException("В слове может быть от 1 до 4 слогов")
+            val condition = when {
+                sound != null || count != null -> config.copy(sound = sound)
+                level == 3 -> config.copy(sound = listOf(WordPool.SoftSign, WordPool.HardSign).random(random))
+                else -> config.copy(operandA = level + 1)
+            }
+            return GeneratedExercise(emptyList(), null, condition)
+        }
+
+        /** Plates along the road: the digit is the label, the number of bricks is [Draft.sequenceIndex] (as the height in HEIGHTS). */
+        fun towers(): GeneratedExercise {
+            val numbers = when (level) {
+                1 -> (1..3).toList()
+                2 -> (1..5).toList()
+                // Five numbers in a row up the road would be level 2 again.
+                else -> generateSequence { (1..MaxTower).shuffled(random).take(5) }.first { it != it.sorted() }
+            }
+            return finish(numbers.map { Draft(label = it.toString(), sequenceIndex = it) }, config)
         }
     }
 }

@@ -25,6 +25,13 @@ fun typeWordAccepts(word: String, typed: Int, keyLabel: String): Boolean {
 fun colorMoveAccepted(item: ExerciseOptionUiModel, colorKey: String, palette: List<String>, done: Set<String>): Boolean =
     item.id !in done && colorKey in palette && item.groupKey == colorKey
 
+/** PHONETICS: the letters that have a sound; Ь and Ъ (group "N") stay grey and do not count. */
+fun phoneticsPaintable(letters: List<ExerciseOptionUiModel>, palette: List<String>): List<ExerciseOptionUiModel> =
+    letters.filter { it.groupKey in palette }
+
+/** Everything in [items] is done; an empty list is never "done". */
+fun allDone(items: List<ExerciseOptionUiModel>, done: Set<String>): Boolean = items.isNotEmpty() && items.all { it.id in done }
+
 /* ---------- LABEL_SCENE ---------- */
 
 fun labelAccepted(wordId: String, objectId: String, labelled: Set<String>): Boolean = wordId == objectId && objectId !in labelled
@@ -268,7 +275,66 @@ fun isMinusOp(op: String?): Boolean = op?.trim() in setOf("-", "−", "–")
 /** What the cells of A and B give: A ∪ B for "+", A \ B for "−". */
 fun gridMathExpected(a: Set<Int>, b: Set<Int>, op: String?): Set<Int> = if (isMinusOp(op)) a - b else a + b
 
+/* ---------- INSERT_LETTER ---------- */
+
+/** Index of the missing letter, or null when the variant points outside the word. */
+fun insertLetterGap(word: String, index: Int?): Int? = index?.takeIf { it in word.indices }
+
+/* ---------- SPLIT_WORD ---------- */
+
+/** A place between two letters: [letter] is the index of the letter before it. */
+data class WordGap(val letter: Int, val option: ExerciseOptionUiModel)
+
+/** The gaps of a word of [letters] letters, left to right; gaps outside the word are ignored. */
+fun wordGaps(options: List<ExerciseOptionUiModel>, letters: Int): List<WordGap> =
+    options.map { WordGap(it.cellIndex ?: (it.position - 1), it) }
+        .filter { it.letter in 0 until letters - 1 }.distinctBy { it.letter }.sortedBy { it.letter }
+
+/** Which piece (0-based) every letter belongs to once the word is cut after the letters [cuts]. */
+fun splitPieces(letters: Int, cuts: Set<Int>): List<Int> = List(letters.coerceAtLeast(0)) { i -> cuts.count { it < i } }
+
+/* ---------- SORT_LETTERS ---------- */
+
+/** The word goes to the basket of its highlighted letter. */
+fun sortLettersAccepted(word: ExerciseOptionUiModel, letter: String, baskets: List<String>, done: Set<String>): Boolean =
+    colorMoveAccepted(word, letter, baskets, done)
+
+/** Place of every word inside its basket (word id → 0, 1, …), the same whatever order they are sorted in. */
+fun basketPlaces(words: List<ExerciseOptionUiModel>): Map<String, Int> =
+    words.groupBy { it.groupKey }.values.flatMap { group -> group.mapIndexed { i, word -> word.id to i } }.toMap()
+
+/* ---------- SAY_WORD ---------- */
+
+/** What to think up, when the exercise has no text of its own. */
+fun sayWordPrompt(syllables: Int?, sound: String?): String = when {
+    !sound.isNullOrBlank() -> "Придумай слово с буквой «${sound.trim().uppercase()}»"
+    syllables != null && syllables > 0 -> "Придумай слово из $syllables ${if (syllables % 10 == 1 && syllables % 100 != 11) "слога" else "слогов"}"
+    else -> "Придумай слово"
+}
+
+/* ---------- TOWERS ---------- */
+
+/** The server takes no more bricks than this in one tower. */
+const val TOWER_LIMIT = 12
+
+/** How many bricks the plate asks for. */
+fun towerNumber(plate: ExerciseOptionUiModel): Int = plate.sequenceIndex ?: plate.label.trim().toIntOrNull() ?: 0
+
+/** A tower may get two bricks too many: the game never stops the child at the right number. */
+fun towerCap(plates: List<ExerciseOptionUiModel>): Int = ((plates.maxOfOrNull(::towerNumber) ?: 0) + 2).coerceIn(2, TOWER_LIMIT)
+
+fun towerAccepted(plate: ExerciseOptionUiModel, bricks: Int, done: Set<String>): Boolean =
+    plate.id !in done && bricks > 0 && towerNumber(plate) == bricks
+
+/** The last checked tower of a plate when it was wrong (what the pult shows of an unfinished plate). */
+fun towerRejected(plateId: String, log: List<kz.oyla.app.ui.session.AnswerUiModel>): kz.oyla.app.ui.session.AnswerUiModel? =
+    log.filter { it.selectedOptionId == plateId }.maxByOrNull { it.attemptNumber }?.takeIf { !it.isCorrect }
+
 /* ---------- Layout helpers ---------- */
+
+/** Letter size (artboard pixels) that keeps [chars] letters inside [width], not above [max]. */
+fun fitLetters(chars: Int, width: Float, max: Int, ratio: Float = .74f): Int =
+    minOf(max.toFloat(), width / (chars.coerceAtLeast(1) * ratio)).toInt().coerceAtLeast(12)
 
 /** A plain point (the rules stay free of Compose types). */
 data class Point(val x: Float, val y: Float)

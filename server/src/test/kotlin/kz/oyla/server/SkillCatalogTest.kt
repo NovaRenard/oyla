@@ -9,6 +9,10 @@ import org.junit.Test
 /** The in-memory catalogue (skills/ablls_catalog.json) must say exactly what the V20 migration seeds. */
 class SkillCatalogTest {
     private val migration = requireNotNull(javaClass.classLoader.getResource("db/migration/V20__crm_ablls_skill_map.sql")).readText()
+    /** V20 links the games known then; the ones added in V23 and V24 bring their own links. */
+    private val links = migration + listOf("V23__sounds_letters_syllables.sql", "V24__towers.sql").joinToString("") {
+        requireNotNull(javaClass.classLoader.getResource("db/migration/$it")).readText()
+    }
 
     @Test fun `the CRM map has 1451 skills in 14 domains, numbered by the CRM`() {
         assertEquals(14, SystemSkillCatalog.domains.size)
@@ -35,8 +39,8 @@ class SkillCatalogTest {
         assertEquals(ActivityType.entries.toSet(), SystemSkillCatalog.skillsByActivityType.keys)
         SystemSkillCatalog.skillsByActivityType.forEach { (type, skills) ->
             assertTrue("$type has 1..8 skills", skills.size in 1..8)
-            skills.forEach { assertTrue("$type → ${it.code}", migration.contains("('$type', ${it.externalId})")) }
-            assertEquals("$type seeds exactly its catalogue skills", skills.size, Regex("""\('$type', \d+\)""").findAll(migration).count())
+            skills.forEach { assertTrue("$type → ${it.code}", links.contains("('$type', ${it.externalId})")) }
+            assertEquals("$type seeds exactly its catalogue skills", skills.size, Regex("""\('$type', \d+\)""").findAll(links).count())
         }
     }
 }

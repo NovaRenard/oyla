@@ -292,7 +292,11 @@ private fun LivePanel(
                 Text(
                     when (exercise.exerciseStatus) {
                         ExerciseUiStatus.PENDING, ExerciseUiStatus.SHOWN -> "Нажмите «Начать задание»"
-                        ExerciseUiStatus.RUNNING -> if (exercise.exercise?.activityType == "WHITEBOARD") "Ребёнок рисует" else "Ждём действий ребёнка…"
+                        ExerciseUiStatus.RUNNING -> when (exercise.exercise?.activityType) {
+                            "WHITEBOARD" -> "Ребёнок рисует"
+                            "SAY_WORD" -> "Ребёнок говорит вслух. Назвал слово — нажмите «Сказал»"
+                            else -> "Ждём действий ребёнка…"
+                        }
                         ExerciseUiStatus.COMPLETED -> "Задание выполнено"
                     },
                     color = PultMuted, fontSize = 14.sp
@@ -316,7 +320,7 @@ private fun LivePanel(
             }
             exercise.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
         }
-        if (help != null && exercise.exerciseStatus == ExerciseUiStatus.RUNNING && exercise.exercise?.activityType != "WHITEBOARD") {
+        if (help != null && exercise.exerciseStatus == ExerciseUiStatus.RUNNING && exercise.exercise?.activityType !in SPECIALIST_COMPLETED_TYPES) {
             HelpPanel(exercise, help)
         }
         val primary = Modifier.fillMaxWidth().height(52.dp)
@@ -324,8 +328,8 @@ private fun LivePanel(
         when (exercise.exerciseStatus) {
             // Show + start are one action for the specialist.
             ExerciseUiStatus.PENDING, ExerciseUiStatus.SHOWN -> PultButton("Начать задание", Icons.Outlined.PlayArrow, onStart, childConnected && socketState == SocketConnectionState.CONNECTED && enabledCommands, primary)
-            ExerciseUiStatus.RUNNING -> if (exercise.exercise?.activityType == "WHITEBOARD") {
-                PultButton("Завершить рисунок", Icons.Outlined.CheckCircle, onCompleteExercise, enabledCommands, primary)
+            ExerciseUiStatus.RUNNING -> if (exercise.exercise?.activityType in SPECIALIST_COMPLETED_TYPES) {
+                PultButton(if (exercise.exercise?.activityType == "SAY_WORD") "Сказал" else "Завершить рисунок", Icons.Outlined.CheckCircle, onCompleteExercise, enabledCommands, primary)
             } else {
                 PultButton("Ребёнок выполняет…", Icons.Outlined.PlayArrow, {}, false, primary)
             }

@@ -35,6 +35,8 @@ class ExerciseAudioPlayer(private val context: Context) {
                 }
             }.onSuccess { return }
         }
+        // A recording still playing must not talk over the synthesised word.
+        mediaPlayer?.release(); mediaPlayer = null
         val player = tts ?: TextToSpeech(context.applicationContext) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
             if (ttsReady) {

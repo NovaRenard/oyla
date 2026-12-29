@@ -79,7 +79,13 @@ data class AnswerUiModel(
 )
 
 /** Games where the tablet can light up the answer or take a wrong card away (the server's choice-like types). */
-internal val PROMPTABLE_CHOICE_TYPES = setOf("SINGLE_CHOICE", "ODD_ONE", "REMEMBER", "COUNT", "MATH", "PAIRS", "PARTS", "CLOCK")
+internal val PROMPTABLE_CHOICE_TYPES = setOf(
+    "SINGLE_CHOICE", "ODD_ONE", "REMEMBER", "COUNT", "MATH", "PAIRS", "PARTS", "CLOCK",
+    "FIRST_SOUND", "INSERT_LETTER", "SPLIT_CHOICE"
+)
+
+/** The child sends no answers here; the specialist decides when the task is done. */
+internal val SPECIALIST_COMPLETED_TYPES = setOf("WHITEBOARD", "SAY_WORD")
 
 data class ExerciseUiState(
     val sessionId: String = "",

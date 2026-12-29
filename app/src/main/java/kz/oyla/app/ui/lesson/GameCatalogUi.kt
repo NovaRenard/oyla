@@ -49,6 +49,14 @@ internal fun gameLabel(type: String) = when (type) {
     "SEQUENCE" -> "По порядку"
     "DIRECTIONS" -> "Куда едет машина?"
     "GRID_MATH" -> "Сложи узоры"
+    "FIRST_SOUND" -> "Первый звук"
+    "INSERT_LETTER" -> "Вставь букву"
+    "SPLIT_CHOICE" -> "Где слоги?"
+    "SPLIT_WORD" -> "Раздели слово"
+    "FIND_WORDS" -> "Найди слова"
+    "SORT_LETTERS" -> "Буквы по корзинам"
+    "SAY_WORD" -> "Придумай слово"
+    "TOWERS" -> "Собери башенки"
     else -> "Игра"
 }
 
@@ -56,9 +64,10 @@ internal fun gameColor(type: String) = when (type) {
     "SINGLE_CHOICE", "ODD_ONE", "HEIGHTS", "DIRECTIONS" -> Color(0xFF4C9BFF)
     "REMEMBER", "MEMORY", "PARTS", "MISSING", "SEQUENCE" -> Color(0xFF9B6BFF)
     "SORT", "SHADOW", "BASKET", "CATEGORY_HOUSE", "PARKING" -> Color(0xFF2EBD8C)
-    "WORD_BUILD", "SYLLABLES", "TYPE_WORD", "PHONETICS", "LABEL_SCENE" -> Color(0xFFE8703F)
+    "WORD_BUILD", "SYLLABLES", "TYPE_WORD", "PHONETICS", "LABEL_SCENE",
+    "FIRST_SOUND", "INSERT_LETTER", "SPLIT_CHOICE", "SPLIT_WORD", "FIND_WORDS", "SORT_LETTERS", "SAY_WORD" -> Color(0xFFE8703F)
     "MAZE", "WHITEBOARD", "ARROWS" -> Color(0xFFE8558A)
-    "POP", "COUNT", "MATH", "PAIRS", "CLOCK", "GRID_MATH" -> Color(0xFFE58A00)
+    "POP", "COUNT", "MATH", "PAIRS", "CLOCK", "GRID_MATH", "TOWERS" -> Color(0xFFE58A00)
     else -> Color(0xFF7A8CFF)
 }
 
@@ -66,8 +75,11 @@ internal fun gameColor(type: String) = when (type) {
 internal val GameGroups: List<Pair<String, List<String>>> = listOf(
     "Внимание и выбор" to listOf("SINGLE_CHOICE", "ODD_ONE", "SHADOW", "MISSING", "ARROWS", "HEIGHTS", "DIRECTIONS"),
     "Память" to listOf("REMEMBER", "MEMORY", "PARTS", "SEQUENCE"),
-    "Речь и чтение" to listOf("WORD_BUILD", "SYLLABLES", "PHONETICS", "TYPE_WORD", "LABEL_SCENE"),
-    "Счёт" to listOf("COUNT", "MATH", "PAIRS", "CLOCK", "GRID_MATH", "POP"),
+    "Речь и чтение" to listOf(
+        "FIRST_SOUND", "PHONETICS", "SYLLABLES", "SPLIT_CHOICE", "SPLIT_WORD", "WORD_BUILD", "TYPE_WORD", "LABEL_SCENE",
+        "INSERT_LETTER", "FIND_WORDS", "SORT_LETTERS", "SAY_WORD"
+    ),
+    "Счёт" to listOf("COUNT", "TOWERS", "MATH", "PAIRS", "CLOCK", "GRID_MATH", "POP"),
     "Руки: перетащить, провести, нарисовать" to listOf("SORT", "BASKET", "CATEGORY_HOUSE", "PARKING", "MAZE", "WHITEBOARD")
 )
 
@@ -112,6 +124,14 @@ private val IconPaths = mapOf(
     "CATEGORY_HOUSE" to "M4 11l8-7 8 7v9H4zM10 20v-6h4v6",
     "PARKING" to "M5 16v-5l2-5h10l2 5v5zM5 16v2M19 16v2M8 13h.01M16 13h.01",
     "MAZE" to "M4 4h16v16H4zM8 4v8h4M16 8v12M8 16h4",
+    "FIRST_SOUND" to "M4 9h3l5-4v14l-5-4H4zM16 9c1.5 1.8 1.5 4.2 0 6M19 6.5c3 3.3 3 7.7 0 11",
+    "INSERT_LETTER" to "M3 7h5v10H3zM16 7h5v10h-5zM12 5v8M9.5 10.5l2.5 2.5 2.5-2.5M10 17h4",
+    "SPLIT_CHOICE" to "M4 6h5M12 6h8M4 12h8M15 12h5M4 18h3M10 18h4M17 18h3",
+    "SPLIT_WORD" to "M3 8h6v8H3zM15 8h6v8h-6zM12 4v3M12 10.5v3M12 17v3",
+    "FIND_WORDS" to "M10 4a6 6 0 1 0 0 12a6 6 0 1 0 0-12M14.5 14.5L20 20M7.5 10h5",
+    "SORT_LETTERS" to "M3 13h7l-1 7H4zM14 13h7l-1 7h-5zM6.5 4v6M4.5 8l2 2 2-2M17.5 4v6M15.5 8l2 2 2-2",
+    "SAY_WORD" to "M4 5h16v11h-8l-4 4v-4H4zM8 10.5h8",
+    "TOWERS" to "M3 21h18M4 15h6v6H4zM14 15h6v6h-6zM14 9h6v6h-6zM14 3h6v6h-6z",
     "WHITEBOARD" to "M4 20l4-1 11-11-3-3L5 16zM14 6l3 3"
 )
 

@@ -38,6 +38,8 @@ fun ExerciseStage(
     onChoice: (String) -> Unit = {},
     onMove: (String, String?) -> Unit = { _, _ -> },
     onListen: () -> Unit = {},
+    /** Says one word aloud (FIRST_SOUND). */
+    onSay: (String) -> Unit = {},
     board: BoardActions? = null,
     modifier: Modifier = Modifier,
     calm: Boolean = LocalCalm.current
@@ -60,6 +62,8 @@ fun ExerciseStage(
             }
         }
     }
+    // TOWERS: the unconfirmed bricks are here because the hint hand looks at them too.
+    val towers = androidx.compose.runtime.remember(state.sessionExerciseId) { TowersState() }
     PlayCanvas(modifier.then(watchTouches), calm) {
         SceneBackground(sceneFor(type))
         if (exercise != null) {
@@ -90,13 +94,23 @@ fun ExerciseStage(
                 "SEQUENCE" -> SequenceGame(state, interactive, specialistView, mediaToken, onMove)
                 "DIRECTIONS" -> DirectionsGame(state, interactive, specialistView, onMove)
                 "GRID_MATH" -> GridMathGame(state, interactive, specialistView, onMove)
+                "FIRST_SOUND" -> FirstSoundGame(state, interactive, specialistView, mediaToken, onChoice, onSay)
+                "INSERT_LETTER" -> InsertLetterGame(state, interactive, specialistView, onChoice)
+                "SPLIT_CHOICE" -> SplitChoiceGame(state, interactive, specialistView, onChoice)
+                "SPLIT_WORD" -> SplitWordGame(state, interactive, specialistView, onMove)
+                "FIND_WORDS" -> FindWordsGame(state, interactive, specialistView, onMove)
+                "SORT_LETTERS" -> SortLettersGame(state, interactive, specialistView, onMove)
+                "SAY_WORD" -> SayWordGame(state, specialistView, onListen)
+                "TOWERS" -> TowersGame(state, towers, interactive, specialistView, onMove)
                 else -> ChoiceGame(state, interactive, specialistView, mediaToken, onChoice)
             }
             if (!specialistView) {
-                val plan = androidx.compose.runtime.remember(state.sessionExerciseId, exercise) { hintPlan(state) }
+                val plan = if (type == "TOWERS") towersHintPlan(exercise.options, towers.bricks, doneIds(state, towers.done))
+                else androidx.compose.runtime.remember(state.sessionExerciseId, exercise) { hintPlan(state) }
                 HintHand(plan, active = interactive && state.exerciseStatus == ExerciseUiStatus.RUNNING, touchTick = touchTick, key = state.sessionExerciseId)
             }
-            InstructionBubble(
+            // SAY_WORD is Ойлик with the task himself, only bigger.
+            if (type != "SAY_WORD") InstructionBubble(
                 text = bubbleText(state),
                 mood = when {
                     state.exerciseStatus == ExerciseUiStatus.COMPLETED -> MascotMood.HAPPY
@@ -134,7 +148,8 @@ fun ExerciseStage(
 private val LightSceneTypes = setOf(
     "REMEMBER", "WORD_BUILD", "SORT", "WHITEBOARD", "ODD_ONE", "MAZE", "SYLLABLES", "SHADOW", "COUNT",
     "MATH", "PAIRS", "PARTS", "TYPE_WORD", "PHONETICS", "LABEL_SCENE", "BASKET", "CATEGORY_HOUSE", "MISSING", "PARKING", "ARROWS",
-    "HEIGHTS", "CLOCK", "SEQUENCE", "DIRECTIONS", "GRID_MATH"
+    "HEIGHTS", "CLOCK", "SEQUENCE", "DIRECTIONS", "GRID_MATH",
+    "FIRST_SOUND", "INSERT_LETTER", "SPLIT_CHOICE", "SPLIT_WORD", "FIND_WORDS", "SORT_LETTERS", "SAY_WORD", "TOWERS"
 )
 
 private fun bubbleText(state: ExerciseUiState): String {

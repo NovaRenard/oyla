@@ -302,7 +302,7 @@ class ChildSessionViewModel(
         val old = _uiState.value.exercise
         val base = if (reset) old.resetForExerciseChange(
             newSessionExerciseId = event.sessionExerciseId,
-            newExercise = event.exercise?.toUi(),
+            newExercise = event.exercise?.toUi() ?: old.exerciseKeptOnChange(event.sessionExerciseId, event.exerciseStatus),
             newStatus = (event.exerciseStatus ?: "PENDING").toExerciseUiStatus(),
             newPosition = event.currentPosition ?: old.currentPosition,
             newTotal = event.totalExercises ?: old.totalExercises,
@@ -392,11 +392,16 @@ class ChildSessionViewModel(
     override fun onCleared() { socketJob?.cancel(); timerJob?.cancel(); super.onCleared() }
 }
 
+/** The child gets no exercise with EXERCISE_CHANGED; a said word (SAY_WORD) stays on screen for its celebration. */
+internal fun ExerciseUiState.exerciseKeptOnChange(changedId: String?, status: String?): ExerciseUiModel? =
+    exercise?.takeIf { it.activityType == "SAY_WORD" && status == "COMPLETED" && changedId == sessionExerciseId }
+
 /** Activity types whose child moves are judged locally and streamed to the server. */
 internal val MULTI_STEP_TYPES = setOf(
     "MEMORY", "SORT", "WORD_BUILD", "MAZE", "POP", "SHADOW",
     "TYPE_WORD", "PHONETICS", "LABEL_SCENE", "BASKET", "CATEGORY_HOUSE", "MISSING", "PARKING", "ARROWS",
-    "HEIGHTS", "SEQUENCE", "DIRECTIONS", "GRID_MATH"
+    "HEIGHTS", "SEQUENCE", "DIRECTIONS", "GRID_MATH",
+    "SPLIT_WORD", "FIND_WORDS", "SORT_LETTERS", "TOWERS"
 )
 
 class ChildSessionViewModelFactory(

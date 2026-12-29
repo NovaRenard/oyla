@@ -9,7 +9,8 @@ import kotlinx.serialization.Serializable
 @Serializable enum class ActivityType {
     SINGLE_CHOICE, WHITEBOARD, ODD_ONE, REMEMBER, MEMORY, SORT, WORD_BUILD, MAZE, POP, SYLLABLES, SHADOW, COUNT,
     MATH, PAIRS, PARTS, TYPE_WORD, PHONETICS, LABEL_SCENE, BASKET, CATEGORY_HOUSE, MISSING, PARKING, ARROWS,
-    HEIGHTS, CLOCK, SEQUENCE, DIRECTIONS, GRID_MATH
+    HEIGHTS, CLOCK, SEQUENCE, DIRECTIONS, GRID_MATH,
+    FIRST_SOUND, INSERT_LETTER, SPLIT_CHOICE, SPLIT_WORD, FIND_WORDS, SORT_LETTERS, SAY_WORD, TOWERS
 }
 @Serializable enum class ContentStatus { ACTIVE, ARCHIVED }
 @Serializable enum class MediaType { IMAGE, AUDIO }
@@ -45,7 +46,10 @@ data class WhiteboardExerciseConfig(
  */
 @Serializable
 data class GameExerciseConfig(
-    /** SORT only: exactly two short labels; group A = index 0, group B = index 1. */
+    /**
+     * SORT: exactly two short labels; group A = index 0, group B = index 1. PHONETICS: the palette. FIRST_SOUND: two
+     * letters to choose from; INSERT_LETTER, SORT_LETTERS: 2..4 letters of Ь, Ъ, Е, Ё.
+     */
     val groupLabels: List<String> = emptyList(),
     /** REMEMBER only: 1000..10000 ms, 3000 when null. */
     val showTargetMs: Int? = null,
@@ -58,7 +62,7 @@ data class GameExerciseConfig(
     val imageUrl: String? = null,
     /** REMEMBER only, session DTO only: the option the child must memorise. */
     val targetOptionId: String? = null,
-    /** SYLLABLES only: 2..6 syllables of the pictured word, e.g. ["РА","КЕ","ТА"]. */
+    /** SYLLABLES: 2..6 syllables of the pictured word, e.g. ["РА","КЕ","ТА"]; SPLIT_CHOICE, SPLIT_WORD: syllables of [word]. */
     val syllables: List<String> = emptyList(),
     /** COUNT only: 1..10, equals the label of the correct option. */
     val countValue: Int? = null,
@@ -68,10 +72,11 @@ data class GameExerciseConfig(
     val level: Int? = null,
     /** MATH: "+", "-", "×"; GRID_MATH: "+", "-"; content may also say "±" (mixed). Sessions always carry a concrete operator. */
     val mathOp: String? = null,
-    /** MATH: example operands; PAIRS: how many cups (A) and plates (B); CLOCK: hour 1..12 (A) and minutes 0..55 (B). */
+    /** MATH: example operands; PAIRS: how many cups (A) and plates (B); CLOCK: hour 1..12 (A) and minutes 0..55 (B);
+     * INSERT_LETTER: 0-based index of the missing letter (A); SAY_WORD: how many syllables (A). */
     val operandA: Int? = null,
     val operandB: Int? = null,
-    /** TYPE_WORD, PHONETICS: the word in upper case. */
+    /** TYPE_WORD, PHONETICS, FIRST_SOUND, INSERT_LETTER, SPLIT_CHOICE, SPLIT_WORD: the word in upper case. */
     val word: String? = null,
     /** Picture pool category key (see PicturePool.Categories). */
     val category: String? = null,
@@ -89,7 +94,7 @@ data class GameExerciseConfig(
     val blockedCells: List<Int> = emptyList(),
     /** ARROWS: diagonal arrows are available. */
     val diagonals: Boolean = false,
-    /** POP generation: the sound (a single upper-case letter). */
+    /** POP: the sound; FIND_WORDS: the letter to look for; SAY_WORD: the letter the word must have (a single upper-case letter). */
     val sound: String? = null
 ) {
     companion object {
@@ -106,12 +111,17 @@ data class BasketNeed(val imageAssetKey: String, val label: String, val count: I
 
 /** Activity types the child answers through the attempts API. */
 val ActivityType.isChoiceLike: Boolean get() = this == ActivityType.SINGLE_CHOICE || this == ActivityType.ODD_ONE || this == ActivityType.REMEMBER || this == ActivityType.COUNT ||
-    this == ActivityType.MATH || this == ActivityType.PAIRS || this == ActivityType.PARTS || this == ActivityType.CLOCK
+    this == ActivityType.MATH || this == ActivityType.PAIRS || this == ActivityType.PARTS || this == ActivityType.CLOCK ||
+    this == ActivityType.FIRST_SOUND || this == ActivityType.INSERT_LETTER || this == ActivityType.SPLIT_CHOICE
+/** The child sends no answers: only the specialist says that the task is done. */
+val ActivityType.isSpecialistCompleted: Boolean get() = this == ActivityType.WHITEBOARD || this == ActivityType.SAY_WORD
 /** Types that exist only as generated content: centres must create them with generate = true. */
 val ActivityType.isGeneratedOnly: Boolean get() = this in GeneratedOnlyTypes
 private val GeneratedOnlyTypes = setOf(ActivityType.MATH, ActivityType.PAIRS, ActivityType.PARTS, ActivityType.TYPE_WORD, ActivityType.PHONETICS,
     ActivityType.LABEL_SCENE, ActivityType.BASKET, ActivityType.CATEGORY_HOUSE, ActivityType.MISSING, ActivityType.PARKING, ActivityType.ARROWS,
-    ActivityType.HEIGHTS, ActivityType.CLOCK, ActivityType.SEQUENCE, ActivityType.DIRECTIONS, ActivityType.GRID_MATH)
+    ActivityType.HEIGHTS, ActivityType.CLOCK, ActivityType.SEQUENCE, ActivityType.DIRECTIONS, ActivityType.GRID_MATH,
+    ActivityType.FIRST_SOUND, ActivityType.INSERT_LETTER, ActivityType.SPLIT_CHOICE, ActivityType.SPLIT_WORD, ActivityType.FIND_WORDS, ActivityType.SORT_LETTERS, ActivityType.SAY_WORD,
+    ActivityType.TOWERS)
 val ActivityType.isGame: Boolean get() = this != ActivityType.SINGLE_CHOICE && this != ActivityType.WHITEBOARD
 
 data class MediaAssetRecord(

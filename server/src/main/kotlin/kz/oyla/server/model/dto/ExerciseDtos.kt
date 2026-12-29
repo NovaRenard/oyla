@@ -61,7 +61,7 @@ data class GameExerciseConfigDto(
     /** MATH: example operands; PAIRS: cups (A) and plates (B). */
     val operandA: Int? = null,
     val operandB: Int? = null,
-    /** TYPE_WORD, PHONETICS: the word in upper case. */
+    /** TYPE_WORD, PHONETICS, FIRST_SOUND, INSERT_LETTER, SPLIT_CHOICE, SPLIT_WORD: the word in upper case. */
     val word: String? = null,
     /** Picture category key (ODD_ONE, SHADOW, CATEGORY_HOUSE…). */
     val category: String? = null,
@@ -76,7 +76,7 @@ data class GameExerciseConfigDto(
     val startCell: Int? = null,
     val blockedCells: List<Int> = emptyList(),
     val diagonals: Boolean = false,
-    /** POP/SORT generation: the sound (a letter). */
+    /** POP/SORT generation: the sound (a letter); FIND_WORDS, SAY_WORD: the letter of the words. */
     val sound: String? = null
 )
 
@@ -139,7 +139,7 @@ data class AnswerExerciseRequest(
     /**
      * MEMORY: second card option id; SORT: "A" or "B"; SHADOW: shadow (slot) option id; PHONETICS: colour key;
      * LABEL_SCENE: object option id; PARKING: spot colour; HEIGHTS: "LOW" or "HIGH"; SEQUENCE: cell "1".."n";
-     * DIRECTIONS: arrow key ("N".."NW"); ignored otherwise.
+     * DIRECTIONS: arrow key ("N".."NW"); SORT_LETTERS: basket letter; TOWERS: number of bricks "1".."12"; ignored otherwise.
      */
     val secondaryValue: String? = null
 )

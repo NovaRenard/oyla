@@ -251,6 +251,31 @@ class SkillRoutesTest {
         assertEquals(HttpStatusCode.OK, saveSkills(tablet, child.id, good).status)
     }
 
+    @Test fun `a spoken word finished by the specialist is done, not skipped, and gives no marks`() = withServer {
+        val token = register("say-word@example.com").accessToken
+        val child = createChild(token, "Амир")
+        val specialistId = createSpecialist(token)
+        val tablet = activateDevice(token, "Кабинет", "SPECIALIST", "say-specialist")
+        val childTablet = activateDevice(token, "Детский", "CHILD", "say-child")
+        val catalog = json.decodeFromString<List<kz.oyla.server.model.dto.DeviceGameDto>>(client.get("/api/v1/device-data/game-catalog") { bearer(tablet.deviceToken) }.bodyAsText())
+        val say = catalog.first { it.activityType == "SAY_WORD" }
+        // No whiteboard capability is asked for: these tablets never reported one.
+        val lesson = json.decodeFromString<kz.oyla.server.model.dto.DeviceLessonResponse>(client.post("/api/v1/device-lessons") { bearer(tablet.deviceToken)
+            jsonBody("""{"specialistId":"$specialistId","childId":"${child.id}","childDeviceId":"${childTablet.deviceId}","name":"Слово","items":[{"exerciseId":"${say.id}","count":1,"level":1}]}""") }
+            .also { assertEquals(it.bodyAsText(), HttpStatusCode.Created, it.status) }.bodyAsText())
+        val base = "/api/v1/sessions/${lesson.sessionId}/exercise"
+        val state = json.decodeFromString<kz.oyla.server.model.dto.ExerciseStateResponse>(client.get("$base/state") { bearer(lesson.sessionToken) }.bodyAsText())
+        assertEquals("Придумай слово из двух слогов", state.exercise?.instructionText)
+        client.post("$base/show") { bearer(lesson.sessionToken); jsonBody("""{"exerciseId":"${state.exercise?.id}"}""") }
+        client.post("$base/start") { bearer(lesson.sessionToken); jsonBody("""{"sessionExerciseId":"${state.sessionExerciseId}"}""") }
+        client.post("$base/complete-whiteboard") { bearer(lesson.sessionToken); jsonBody("""{"sessionExerciseId":"${state.sessionExerciseId}"}""") }.also { assertEquals(it.bodyAsText(), HttpStatusCode.OK, it.status) }
+        val summary = json.decodeFromString<kz.oyla.server.model.dto.LessonMarksSummaryDto>(client.get("/api/v1/sessions/${lesson.sessionId}/skill-summary") { bearer(lesson.sessionToken) }.bodyAsText())
+        assertEquals(listOf("SOLVED"), summary.exercises.map { it.result }); assertEquals(1, summary.exercisesDone); assertTrue(summary.skills.isEmpty())
+        client.post("/api/v1/sessions/${lesson.sessionId}/complete") { bearer(lesson.sessionToken) }
+        val past = json.decodeFromString<List<ChildLessonDto>>(client.get("/api/v1/device-data/children/${child.id}/lessons") { bearer(tablet.deviceToken) }.bodyAsText()).single()
+        assertEquals(listOf("PLAYED"), past.games.map { it.result })
+    }
+
     @Test fun `past lessons tell how each game went, what grew and how to run it again`() = withServer {
         val token = register("history@example.com").accessToken
         val child = createChild(token, "Амир")

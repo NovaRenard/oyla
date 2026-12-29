@@ -4,12 +4,15 @@ export type CatalogStatus = "ACTIVE" | "ARCHIVED";
 export type ContentOwnership = "SYSTEM" | "CENTER";
 export type ActivityType = "SINGLE_CHOICE" | "WHITEBOARD" | "ODD_ONE" | "REMEMBER" | "MEMORY" | "SORT" | "WORD_BUILD" | "MAZE" | "POP" | "SYLLABLES" | "SHADOW" | "COUNT"
   | "MATH" | "PAIRS" | "PARTS" | "TYPE_WORD" | "PHONETICS" | "LABEL_SCENE" | "BASKET" | "CATEGORY_HOUSE" | "MISSING" | "PARKING" | "ARROWS"
-  | "HEIGHTS" | "CLOCK" | "SEQUENCE" | "DIRECTIONS" | "GRID_MATH";
+  | "HEIGHTS" | "CLOCK" | "SEQUENCE" | "DIRECTIONS" | "GRID_MATH"
+  | "FIRST_SOUND" | "INSERT_LETTER" | "SPLIT_CHOICE" | "SPLIT_WORD" | "FIND_WORDS" | "SORT_LETTERS" | "SAY_WORD" | "TOWERS";
 /** Game types are shown, listed and added to templates in the cabinet; most are authored only by Oyla. */
-export const GAME_ACTIVITY_TYPES: readonly ActivityType[] = ["ODD_ONE", "REMEMBER", "MEMORY", "SORT", "WORD_BUILD", "MAZE", "POP", "SYLLABLES", "SHADOW", "COUNT", "MATH", "PAIRS", "PARTS", "TYPE_WORD", "PHONETICS", "LABEL_SCENE", "BASKET", "CATEGORY_HOUSE", "MISSING", "PARKING", "ARROWS", "HEIGHTS", "CLOCK", "SEQUENCE", "DIRECTIONS", "GRID_MATH"];
+export const GAME_ACTIVITY_TYPES: readonly ActivityType[] = ["ODD_ONE", "REMEMBER", "MEMORY", "SORT", "WORD_BUILD", "MAZE", "POP", "SYLLABLES", "SHADOW", "COUNT", "MATH", "PAIRS", "PARTS", "TYPE_WORD", "PHONETICS", "LABEL_SCENE", "BASKET", "CATEGORY_HOUSE", "MISSING", "PARKING", "ARROWS", "HEIGHTS", "CLOCK", "SEQUENCE", "DIRECTIONS", "GRID_MATH",
+  "FIRST_SOUND", "INSERT_LETTER", "SPLIT_CHOICE", "SPLIT_WORD", "FIND_WORDS", "SORT_LETTERS", "SAY_WORD", "TOWERS"];
 export const isGameActivity = (type?: ActivityType) => type !== undefined && GAME_ACTIVITY_TYPES.includes(type);
 /** Generated-only games a centre creates itself: the server draws a new variant per lesson, the centre picks the level (and the GRID_MATH operator). */
-export const CENTER_GENERATED_TYPES: readonly ActivityType[] = ["HEIGHTS", "CLOCK", "SEQUENCE", "DIRECTIONS", "GRID_MATH"];
+export const CENTER_GENERATED_TYPES: readonly ActivityType[] = ["HEIGHTS", "CLOCK", "SEQUENCE", "DIRECTIONS", "GRID_MATH",
+  "FIRST_SOUND", "INSERT_LETTER", "SPLIT_CHOICE", "SPLIT_WORD", "FIND_WORDS", "SORT_LETTERS", "SAY_WORD", "TOWERS"];
 export const isCenterGenerated = (type?: ActivityType) => type !== undefined && CENTER_GENERATED_TYPES.includes(type);
 export type GridMathOp = "+" | "-" | "±";
 export const GRID_MATH_OPS: readonly { value: GridMathOp; label: string }[] = [
@@ -46,6 +49,14 @@ const ACTIVITY_TYPE_LABELS: Record<ActivityType, string> = {
   SEQUENCE: "По порядку",
   DIRECTIONS: "Куда едет машина?",
   GRID_MATH: "Сложи узоры",
+  FIRST_SOUND: "Первый звук",
+  INSERT_LETTER: "Вставь букву",
+  SPLIT_CHOICE: "Где слоги?",
+  SPLIT_WORD: "Раздели слово",
+  FIND_WORDS: "Найди слова",
+  SORT_LETTERS: "Буквы по корзинам",
+  SAY_WORD: "Придумай слово",
+  TOWERS: "Собери башенки",
 };
 export const activityTypeLabel = (type?: ActivityType | string) => (type && ACTIVITY_TYPE_LABELS[type as ActivityType]) || "Выбор картинки";
 export type MediaType = "IMAGE" | "AUDIO";

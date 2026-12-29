@@ -29,6 +29,7 @@ import kz.oyla.server.repository.SessionRepository
 import kz.oyla.server.repository.SessionExerciseRecord
 import kz.oyla.server.model.ExerciseStatus
 import kz.oyla.server.model.ActivityType
+import kz.oyla.server.model.isSpecialistCompleted
 import kz.oyla.server.repository.SpecialistListFilter
 import kz.oyla.server.util.CodeGenerator
 
@@ -121,7 +122,7 @@ class LessonService(
                     lessonTemplateId = last.session.lessonTemplateId?.toString(),
                     startedAt = (last.session.startedAt ?: last.session.createdAt).toString(),
                     exerciseCount = last.exerciseCount,
-                    completedCount = detail?.exercises?.count { it.status == ExerciseStatus.COMPLETED && it.attemptCount > 0 || it.status == ExerciseStatus.COMPLETED && it.activityType == ActivityType.WHITEBOARD } ?: 0,
+                    completedCount = detail?.exercises?.count { it.status == ExerciseStatus.COMPLETED && it.attemptCount > 0 || it.status == ExerciseStatus.COMPLETED && it.activityType.isSpecialistCompleted } ?: 0,
                     status = last.session.status
                 )
             }

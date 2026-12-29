@@ -7,6 +7,7 @@ import java.time.ZoneId
 import java.util.UUID
 import kz.oyla.server.integration.CrmScoresPush
 import kz.oyla.server.model.ActivityType
+import kz.oyla.server.model.isSpecialistCompleted
 import kz.oyla.server.model.ChildStatus
 import kz.oyla.server.model.ExerciseStatus
 import kz.oyla.server.model.HelpLevel
@@ -66,7 +67,7 @@ class LessonMarksService(
 
         val outcomesBySkill = linkedMapOf<UUID, MutableList<LessonOutcomeDto>>()
         // Only exercises the child actually answered say something about a skill: a skipped or unreached one does not.
-        played.filter { (it.solved || it.attempts.isNotEmpty()) && it.record.activityType() != ActivityType.WHITEBOARD }.forEach { item ->
+        played.filter { (it.solved || it.attempts.isNotEmpty()) && !it.record.activityType().isSpecialistCompleted }.forEach { item ->
             val outcome = LessonOutcomeDto(item.record.position, item.title, item.solved, item.help, item.attempts.count { !it.isCorrect })
             item.sourceId?.let(links::get).orEmpty().forEach { skillId -> outcomesBySkill.getOrPut(skillId) { mutableListOf() } += outcome }
         }
@@ -86,13 +87,13 @@ class LessonMarksService(
             sessionId = lesson.sessionId.toString(), childId = lesson.childId.toString(), childName = authorized.session.childName,
             specialistName = specialistName, startedAt = reached.mapNotNull { it.record.startedAt }.minOrNull()?.toString(),
             durationMs = duration(reached),
-            exercisesDone = played.count { it.solved }, exercisesTotal = plan.size,
+            exercisesDone = played.count { it.solved || it.played }, exercisesTotal = plan.size,
             helpSelf = reached.count { it.solved && it.help == HelpLevel.SELF }, helpPrompt = reached.count { it.solved && it.help == HelpLevel.PROMPT },
             helpHand = reached.count { it.solved && it.help == HelpLevel.HAND },
             skills = rows,
             exercises = played.map { item ->
                 LessonExerciseRowDto(item.record.position, item.title, item.record.activityType(),
-                    when { item.solved -> "SOLVED"; item.reached -> "SKIPPED"; else -> "NOT_REACHED" },
+                    when { item.solved || item.played -> "SOLVED"; item.reached -> "SKIPPED"; else -> "NOT_REACHED" },
                     item.attempts.size, item.attempts.count { !it.isCorrect }, item.help,
                     item.record.startedAt?.let { start -> item.record.completedAt?.let { Duration.between(start, it).toMillis().coerceAtLeast(0) } })
             },
@@ -188,9 +189,8 @@ class LessonMarksService(
             }
             ChildLessonDto(session.id.toString(), session.templateNameSnapshot, specialist, (session.startedAt ?: session.createdAt).toString(), duration(reached),
                 played.map { item ->
-                    val drawn = item.record.activityType() == ActivityType.WHITEBOARD && item.record.status == ExerciseStatus.COMPLETED
                     ChildLessonGameDto(item.title, item.record.activityType(),
-                        when { item.solved -> "SOLVED"; drawn -> "PLAYED"; item.reached -> "SKIPPED"; else -> "NOT_REACHED" }, item.help)
+                        when { item.solved -> "SOLVED"; item.played -> "PLAYED"; item.reached -> "SKIPPED"; else -> "NOT_REACHED" }, item.help)
                 },
                 grownIn(session.id, assessments, catalog), items(played))
         }
@@ -268,6 +268,8 @@ class LessonMarksService(
         val reached: Boolean = record.startedAt != null || attempts.isNotEmpty()
         /** Finished on a right answer; a skipped one ends without it (or with no answer at all). */
         val solved: Boolean = record.status == ExerciseStatus.COMPLETED && attempts.lastOrNull()?.isCorrect == true
+        /** A drawing or a spoken word: it has no answers, the specialist finished it. */
+        val played: Boolean = record.status == ExerciseStatus.COMPLETED && record.activityType().isSpecialistCompleted
         val help: HelpLevel = attempts.maxOfOrNull { it.helpLevel } ?: HelpLevel.SELF
     }
 

@@ -191,6 +191,69 @@ describe("generated games content flow", () => {
     await waitFor(() => expect(submitted).toMatchObject({ activityType: "GRID_MATH", gameConfig: { generate: true, level: 2, mathOp: "-" } }));
     expect((submitted as { options?: unknown }).options).toBeUndefined();
   });
+
+  it("creates letter and syllable games by level with the standard text", async () => {
+    tokenStore.set("access-token"); let submitted: unknown;
+    vi.stubGlobal("fetch", vi.fn((_: RequestInfo | URL, init?: RequestInit) => {
+      submitted = init?.body ? JSON.parse(String(init.body)) : undefined;
+      return Promise.resolve(json({ id: "say-1", ownership: "CENTER", activityType: "SAY_WORD", title: "Слово", instructionText: "Придумай", status: "ACTIVE", options: [], gameConfig: { groupLabels: [], generate: true, level: 3 }, templateUsageCount: 0, createdAt: "2026-12-04T00:00:00Z", updatedAt: "2026-12-04T00:00:00Z" }, 201));
+    }));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider><MemoryRouter initialEntries={["/content/exercises/new"]}><Routes><Route path="/content/exercises/new" element={<ExerciseEditorPage />} /><Route path="/content/exercises/:id" element={<div>Сохранено</div>} /></Routes></MemoryRouter></ToastProvider></QueryClientProvider>);
+
+    const type = screen.getByLabelText("Тип упражнения");
+    for (const name of ["Первый звук", "Вставь букву", "Где слоги?", "Раздели слово", "Найди слова", "Буквы по корзинам", "Придумай слово"]) expect(within(type).getByRole("option", { name })).toBeInTheDocument();
+    fireEvent.change(type, { target: { value: "FIRST_SOUND" } });
+    expect(screen.getByLabelText("Инструкция")).toHaveValue("С какого звука начинается слово?");
+    expect(screen.getByText("2 буквы, которые звучат совсем по-разному")).toBeInTheDocument();
+    fireEvent.change(type, { target: { value: "SAY_WORD" } });
+    expect(screen.getByLabelText("Инструкция")).toHaveValue("Придумай слово и скажи его вслух");
+    fireEvent.change(screen.getByLabelText("Название"), { target: { value: "Слово" } });
+    fireEvent.change(screen.getByLabelText("Уровень сложности"), { target: { value: "3" } });
+    expect(screen.getByText("Слово с Ь или Ъ")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(submitted).toMatchObject({ activityType: "SAY_WORD", instructionText: "Придумай слово и скажи его вслух", gameConfig: { generate: true, level: 3 } }));
+  });
+
+  it("creates a towers game by level and previews the system one", async () => {
+    tokenStore.set("access-token"); let submitted: unknown;
+    const towers = { id: "t-1", ownership: "CENTER", activityType: "TOWERS", title: "Башенки", instructionText: "Поставь столько кубиков, сколько показывает цифра", status: "ACTIVE", options: [], gameConfig: { groupLabels: [], generate: true, level: 3 }, templateUsageCount: 0, createdAt: "2026-12-29T00:00:00Z", updatedAt: "2026-12-29T00:00:00Z" };
+    vi.stubGlobal("fetch", vi.fn((_: RequestInfo | URL, init?: RequestInit) => {
+      submitted = init?.body ? JSON.parse(String(init.body)) : undefined;
+      return Promise.resolve(json(towers, 201));
+    }));
+    const { unmount } = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider><MemoryRouter initialEntries={["/content/exercises/new"]}><Routes><Route path="/content/exercises/new" element={<ExerciseEditorPage />} /><Route path="/content/exercises/:id" element={<div>Сохранено</div>} /></Routes></MemoryRouter></ToastProvider></QueryClientProvider>);
+    const type = screen.getByLabelText("Тип упражнения");
+    expect(within(type).getByRole("option", { name: "Собери башенки" })).toBeInTheDocument();
+    fireEvent.change(type, { target: { value: "TOWERS" } });
+    expect(screen.getByLabelText("Инструкция")).toHaveValue("Поставь столько кубиков, сколько показывает цифра");
+    expect(screen.getByText("Тарелки с цифрами 1, 2, 3 по порядку")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Название"), { target: { value: "Башенки" } });
+    fireEvent.change(screen.getByLabelText("Уровень сложности"), { target: { value: "3" } });
+    expect(screen.getByText("5 разных чисел от 1 до 10 вперемешку")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(submitted).toMatchObject({ activityType: "TOWERS", instructionText: "Поставь столько кубиков, сколько показывает цифра", gameConfig: { generate: true, level: 3 } }));
+    unmount();
+
+    // A SYSTEM one opens read-only with its level.
+    vi.stubGlobal("fetch", withAuth(url => url.endsWith("/exercises/t-1") ? json({ ...towers, ownership: "SYSTEM" }) : url.endsWith("/exercises/t-1/skills") ? json({ exerciseId: "t-1", skillIds: [] }) : undefined));
+    renderAt("/content/exercises/t-1", <Route path="/content/exercises/:exerciseId" element={<ExerciseEditorPage />} />);
+    expect(await screen.findByText("Уровень: сложный")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Собери башенки" })).toBeInTheDocument();
+  });
+
+  it("keeps the letters of a copied game when its level changes", async () => {
+    tokenStore.set("access-token"); let submitted: unknown;
+    const copy = { id: "pair-1", ownership: "CENTER", activityType: "FIRST_SOUND", title: "Б или П — копия", instructionText: "С какого звука начинается слово?", status: "ACTIVE", options: [], gameConfig: { groupLabels: ["Б", "П"], generate: true, level: 2 }, templateUsageCount: 0, createdAt: "2026-12-04T00:00:00Z", updatedAt: "2026-12-04T00:00:00Z" };
+    vi.stubGlobal("fetch", withAuth((url, init) => {
+      if (url.endsWith("/exercises/pair-1")) { if (init?.body) submitted = JSON.parse(String(init.body)); return json(copy); }
+      return url.endsWith("/exercises/pair-1/skills") ? json({ exerciseId: "pair-1", skillIds: [] }) : undefined;
+    }));
+    renderAt("/content/exercises/pair-1", <Route path="/content/exercises/:exerciseId" element={<ExerciseEditorPage />} />);
+    expect(await screen.findByText("Буквы: Б, П")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Уровень сложности"), { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(submitted).toMatchObject({ gameConfig: { generate: true, level: 1, groupLabels: ["Б", "П"] } }));
+  });
 });
 
 describe("CRM integration settings", () => {

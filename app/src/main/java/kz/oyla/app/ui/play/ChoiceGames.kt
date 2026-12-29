@@ -135,7 +135,7 @@ fun ChoiceGame(state: ExerciseUiState, interactive: Boolean, specialistView: Boo
     val (wrongId, wrongTrigger) = rememberWrongShake(state)
     val solvedId = state.latestAnswer?.takeIf { it.isCorrect }?.selectedOptionId
     val oddOne = exercise.activityType == "ODD_ONE"
-    val cols = if (options.size <= 4) options.size else 3
+    val cols = if (options.size <= 4) options.size.coerceAtLeast(1) else 3
     val cells = gridCells(options.size, cols, 110, if (oddOne) 250 else 270, 1060, if (oddOne) 270 else 420, 40, maxSide = 290)
     val unitPx = LocalPlay.current.unit * LocalDensity.current.density
     Box(Modifier.fillMaxSize()) {

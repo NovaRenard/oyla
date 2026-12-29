@@ -55,6 +55,14 @@ fun sceneFor(activityType: String?): SceneKind = when (activityType) {
     "SEQUENCE" -> SceneKind.PEACH
     "DIRECTIONS" -> SceneKind.TOWN
     "GRID_MATH" -> SceneKind.PAPER
+    "FIRST_SOUND" -> SceneKind.CREAM
+    "INSERT_LETTER" -> SceneKind.PAPER
+    "SPLIT_CHOICE" -> SceneKind.LAVENDER
+    "SPLIT_WORD" -> SceneKind.WARM
+    "FIND_WORDS" -> SceneKind.MINT
+    "SORT_LETTERS" -> SceneKind.KITCHEN
+    "SAY_WORD" -> SceneKind.PEACH
+    "TOWERS" -> SceneKind.MEADOW
     else -> SceneKind.SKY
 }
 
