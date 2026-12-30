@@ -431,7 +431,9 @@ class SpecialistSessionViewModel(
     /** WHITEBOARD and SAY_WORD: the specialist says the task is done. */
     fun completeWhiteboardExercise() = command("Не удалось завершить задание") { session, state ->
         val id = state.exercise.sessionExerciseId ?: return@command null
-        repository.completeWhiteboardExercise(session, id).also { if (it is ExerciseActionResult.Success) applyStateSnapshot(it.value) }
+        repository.completeWhiteboardExercise(session, id).also {
+            if (it is ExerciseActionResult.Success) { applyStateSnapshot(it.value); scheduleAutoAdvance() }
+        }
     }
 
     fun selectWhiteboardTool(tool: WhiteboardTool) = setExercise { state ->
@@ -552,7 +554,11 @@ class SpecialistSessionViewModel(
                 ))
                 if (event.type == "STATE_SNAPSHOT" && event.sessionExerciseId != null) applyExerciseEvent(event, reset = true)
             }
-            "EXERCISE_CHANGED" -> { cancelAutoAdvance(); applyExerciseEvent(event, reset = true); refreshPlan() }
+            "EXERCISE_CHANGED" -> {
+                // «Сказал» is announced this way too: the same exercise, now completed. Its countdown goes on.
+                if (!isSameCompletedExercise(_uiState.value.exercise.sessionExerciseId, event.sessionExerciseId, event.exerciseStatus)) cancelAutoAdvance()
+                applyExerciseEvent(event, reset = true); refreshPlan()
+            }
             "EXERCISE_SHOWN", "EXERCISE_STARTED" -> applyExerciseEvent(event)
             "ANSWER_RECEIVED", "EXERCISE_COMPLETED" -> {
                 applyExerciseEvent(event)

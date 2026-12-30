@@ -87,6 +87,10 @@ internal val PROMPTABLE_CHOICE_TYPES = setOf(
 /** The child sends no answers here; the specialist decides when the task is done. */
 internal val SPECIALIST_COMPLETED_TYPES = setOf("WHITEBOARD", "SAY_WORD")
 
+/** True when a socket event only tells that the exercise on the screen is finished, not that another one is open. */
+internal fun isSameCompletedExercise(currentId: String?, eventId: String?, eventStatus: String?): Boolean =
+    currentId != null && currentId == eventId && eventStatus == "COMPLETED"
+
 data class ExerciseUiState(
     val sessionId: String = "",
     val childName: String = "",

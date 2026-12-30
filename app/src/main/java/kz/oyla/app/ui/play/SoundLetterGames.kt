@@ -221,16 +221,21 @@ fun SplitChoiceGame(state: ExerciseUiState, interactive: Boolean, specialistView
 
 /* ---------- SPLIT_WORD ---------- */
 
-/** Letters of a word with room between them; after every cut the rest moves [CUT_ROOM] further away. */
+/** Letters of a word with room between them; after every cut the rest moves [cutRoom] further away. */
 data class SplitWordLayout(val letters: Int, val letterW: Float, val cuts: Set<Int>) {
     companion object {
         const val TOP = 330f
-        const val GAP = 64f
-        const val CUT_ROOM = 56f
+        /** Long words stand closer together, so that their letters stay big. */
+        fun gap(letters: Int): Float = if (letters > 6) 40f else 64f
+        fun cutRoom(letters: Int): Float = if (letters > 6) 44f else 56f
     }
+    val gap: Float get() = gap(letters)
+    val cutRoom: Float get() = cutRoom(letters)
+    /** The dash of a cut, with air on both sides. */
+    val dashW: Float get() = minOf(76f, gap + cutRoom - 24f)
     val letterH: Float get() = letterW * 1.25f
-    private val left: Float get() = 640f - (letters * letterW + (letters - 1) * GAP + cuts.size * CUT_ROOM) / 2f
-    fun x(i: Int): Float = left + i * (letterW + GAP) + cuts.count { it < i } * CUT_ROOM
+    private val left: Float get() = 640f - (letters * letterW + (letters - 1) * gap + cuts.size * cutRoom) / 2f
+    fun x(i: Int): Float = left + i * (letterW + gap) + cuts.count { it < i } * cutRoom
     /** Middle of the gap after letter [letter]. */
     fun gapCenter(letter: Int): Float = (x(letter) + letterW + x(letter + 1)) / 2f
 }
@@ -238,7 +243,7 @@ data class SplitWordLayout(val letters: Int, val letterW: Float, val cuts: Set<I
 /** The letters are sized for the fully cut word, so they never change size on the way. */
 fun splitWordLayout(letters: Int, targets: Int, cuts: Set<Int>): SplitWordLayout {
     val n = letters.coerceAtLeast(1)
-    val room = 1200f - (n - 1) * SplitWordLayout.GAP - maxOf(targets, cuts.size) * SplitWordLayout.CUT_ROOM
+    val room = 1200f - (n - 1) * SplitWordLayout.gap(n) - maxOf(targets, cuts.size) * SplitWordLayout.cutRoom(n)
     return SplitWordLayout(n, (room / n).coerceIn(24f, 150f), cuts)
 }
 
@@ -275,7 +280,7 @@ fun SplitWordGame(state: ExerciseUiState, interactive: Boolean, specialistView: 
             val center = layout.gapCenter(gap.letter)
             val isCut = gap.letter in cuts
             // The touch area reaches to the middle of both letters.
-            val touchW = SplitWordLayout.GAP + layout.letterW
+            val touchW = layout.gap + layout.letterW
             Box(
                 Modifier.offset((center - touchW / 2f).u, (top - 70f).u).size(touchW.u, (layout.letterH + 140f).u)
                     .semantics { contentDescription = gap.option.label }
@@ -286,7 +291,7 @@ fun SplitWordGame(state: ExerciseUiState, interactive: Boolean, specialistView: 
                 contentAlignment = Alignment.Center
             ) {
                 if (isCut) {
-                    Box(Modifier.popIn(id).size(76.u, 22.u).clip(RoundedCornerShape(50)).background(Play.CoralDeep))
+                    Box(Modifier.popIn(id).size(layout.dashW.u, 22.u).clip(RoundedCornerShape(50)).background(Play.CoralDeep))
                 } else if (!done) {
                     val mark = if (specialistView && gap.option.isTarget == true) Play.Grass else Color(0xFFC98A5B)
                     Canvas(Modifier.size(12.u, (layout.letterH + 60f).u)) {

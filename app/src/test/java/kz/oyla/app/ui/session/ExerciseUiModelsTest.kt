@@ -138,4 +138,11 @@ class ExerciseUiModelsTest {
         listOf("photo_banana", "photo_rooster", "photo_wolf", "photo_goose", "photo_pumpkin", "photo_toad", "photo_queen").forEach { assertTrue(it, hasLocalExerciseDrawable(it)) }
         assertFalse(hasLocalExerciseDrawable("photo_unknown"))
     }
+
+    @Test fun `a finished exercise is told from a newly opened one`() {
+        assertTrue(isSameCompletedExercise("a", "a", "COMPLETED"))
+        assertFalse(isSameCompletedExercise("a", "b", "COMPLETED"))
+        assertFalse(isSameCompletedExercise("a", "a", "RUNNING"))
+        assertFalse(isSameCompletedExercise(null, null, "COMPLETED"))
+    }
 }

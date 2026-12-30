@@ -277,9 +277,10 @@ private fun LivePanel(
             Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(18.dp)).background(Color.White).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("Что делает ребёнок", color = PultMuted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            if (exercise.progressTotal > 1) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Что делает ребёнок", color = PultMuted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Spacer(Modifier.width(10.dp))
+                if (exercise.progressTotal > 1) {
                     Box(Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFFEEF1F6))) {
                         Box(Modifier.fillMaxHeight().fillMaxWidth((exercise.progressDone.toFloat() / exercise.progressTotal).coerceIn(0f, 1f)).clip(RoundedCornerShape(4.dp)).background(PultGreen))
                     }
@@ -330,9 +331,7 @@ private fun LivePanel(
             ExerciseUiStatus.PENDING, ExerciseUiStatus.SHOWN -> PultButton("Начать задание", Icons.Outlined.PlayArrow, onStart, childConnected && socketState == SocketConnectionState.CONNECTED && enabledCommands, primary)
             ExerciseUiStatus.RUNNING -> if (exercise.exercise?.activityType in SPECIALIST_COMPLETED_TYPES) {
                 PultButton(if (exercise.exercise?.activityType == "SAY_WORD") "Сказал" else "Завершить рисунок", Icons.Outlined.CheckCircle, onCompleteExercise, enabledCommands, primary)
-            } else {
-                PultButton("Ребёнок выполняет…", Icons.Outlined.PlayArrow, {}, false, primary)
-            }
+            } // Otherwise the child works and there is nothing to press: the room goes to the answers.
             ExerciseUiStatus.COMPLETED -> if (exercise.currentPosition < exercise.totalExercises) {
                 val countdown = flexible?.countdown
                 PultButton(if (countdown != null) "Следующее через $countdown с" else "Следующее задание", Icons.Outlined.NavigateNext, onNext, exercise.canMoveToNext(), primary)
@@ -346,27 +345,31 @@ private fun LivePanel(
                 SecondaryAction("Пропустить", "без оценки", Icons.Outlined.SkipNext, flexible.canSkip, flexible.onSkip, Modifier.weight(1f))
                 SecondaryAction("Вставить игру", "после текущей", Icons.Outlined.Add, flexible.canInsert, flexible.onInsert, Modifier.weight(1f))
             }
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White).clickable { flexible.onAutoAdvance(!flexible.autoAdvance) }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Автопереход", color = PultInk, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text(if (flexible.autoAdvance) "Следующее начнётся само через 2 с" else "Каждое задание запускаете вы",
-                        color = PultMuted, fontSize = 12.sp, maxLines = 1)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.weight(1.15f).height(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White)
+                        .clickable { flexible.onAutoAdvance(!flexible.autoAdvance) }.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Автопереход", color = PultInk, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+                    Switch(checked = flexible.autoAdvance, onCheckedChange = flexible.onAutoAdvance)
                 }
-                Switch(checked = flexible.autoAdvance, onCheckedChange = flexible.onAutoAdvance)
+                FinishButton("Закончить", onComplete, Modifier.weight(.85f).height(48.dp))
             }
-        }
-        Button(
-            onClick = onComplete,
-            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFFB42318)),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().height(44.dp)
-        ) {
-            Icon(Icons.Outlined.StopCircle, null); Spacer(Modifier.width(8.dp)); Text("Закончить и подвести итог", fontWeight = FontWeight.Bold)
-        }
+        } else FinishButton("Закончить и подвести итог", onComplete, Modifier.fillMaxWidth().height(44.dp))
+    }
+}
+
+/** Asks before it ends the lesson and opens the summary. */
+@Composable
+private fun FinishButton(title: String, onClick: () -> Unit, modifier: Modifier) {
+    Button(
+        onClick = onClick,
+        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFFB42318)),
+        shape = RoundedCornerShape(14.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+        modifier = modifier
+    ) {
+        Icon(Icons.Outlined.StopCircle, null); Spacer(Modifier.width(6.dp)); Text(title, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 

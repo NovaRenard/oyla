@@ -54,12 +54,21 @@ class SoundLetterRulesTest {
     @Test fun `cut pieces move apart and stay on the board`() {
         val before = splitWordLayout(4, 1, emptySet()); val after = splitWordLayout(4, 1, setOf(1))
         assertEquals(before.letterW, after.letterW, 0f)
-        assertEquals(before.x(2) - before.x(1) + SplitWordLayout.CUT_ROOM, after.x(2) - after.x(1), .1f)
+        assertEquals(before.x(2) - before.x(1) + before.cutRoom, after.x(2) - after.x(1), .1f)
         assertEquals(before.x(1) - before.x(0), after.x(1) - after.x(0), .1f)
         for (n in 2..10) {
             val cuts = (1 until n - 1 step 2).toSet()
             val layout = splitWordLayout(n, cuts.size, cuts)
             assertTrue("$n", layout.x(0) >= 0f && layout.x(n - 1) + layout.letterW <= 1280f)
+        }
+    }
+
+    @Test fun `letters of long words stay big and the dash fits its gap`() {
+        val long = splitWordLayout(8, 3, setOf(1, 3, 5))
+        assertTrue("${long.letterW}", long.letterW >= 95f)
+        for (n in 2..10) {
+            val layout = splitWordLayout(n, 1, setOf(0))
+            assertTrue("$n", layout.dashW < layout.x(1) - layout.x(0) - layout.letterW)
         }
     }
 
